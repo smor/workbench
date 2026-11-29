@@ -43,7 +43,7 @@ export function findConfig(cwd) {
             return undefined;
     }
 }
-const TOP = new Set(['$schema', '$comment', 'name', 'main', 'governor', 'clean', 'night', 'notify', 'lanes', 'gate', 'commit', 'land', 'agents', 'sentinels']);
+const TOP = new Set(['$schema', '$comment', 'name', 'main', 'governor', 'clean', 'night', 'notify', 'lanes', 'gate', 'commit', 'land', 'line', 'agents', 'sentinels']);
 /** the objects of workbench.json whose keys are known: each key's kind */
 const OBJECTS = {
     governor: { slots: 'number', dir: 'string', diskCleanGB: 'number', diskRefuseGB: 'number', memWaitPct: 'number', heavy: 'strings' },
@@ -52,8 +52,19 @@ const OBJECTS = {
     gate: { check: 'string', typecheck: 'string', affected: 'string', suite: 'string' },
     commit: { trailer: 'string', accept: 'strings', subject: 'string', exclude: 'strings' },
     land: { scratch: 'string' },
+    line: { queue: 'string', check: 'string', private: 'strings', keep: 'keeps', onTake: 'string', onLanded: 'string', prompt: 'string' },
+    agents: { builder: 'models', reviewer: 'object', secondLook: 'object' },
 };
-const isKind = (v, k) => (k === 'strings' ? Array.isArray(v) && v.every((x) => typeof x === 'string') : k === 'number' ? typeof v === 'number' && v >= 0 : typeof v === 'string');
+const isKind = (v, k) => {
+    switch (k) {
+        case 'strings': return Array.isArray(v) && v.every((x) => typeof x === 'string');
+        case 'number': return typeof v === 'number' && v >= 0;
+        case 'string': return typeof v === 'string';
+        case 'keeps': return Array.isArray(v) && v.every((x) => typeof x?.from === 'string' && typeof x?.to === 'string');
+        case 'models': return typeof v === 'object' && v !== null && Object.values(v).every((x) => typeof x === 'string');
+        case 'object': return typeof v === 'object' && v !== null && !Array.isArray(v);
+    }
+};
 const AT = /^([01]?\d|2[0-3]):[0-5]\d$/;
 /** what is wrong with a raw config (unknown keys are errors: a typo would otherwise be silently ignored) */
 export function problems(raw) {
@@ -81,12 +92,20 @@ export function problems(raw) {
             if (!kind)
                 out.push(`${name}: unknown key "${k}"`);
             else if (!isKind(v, kind))
-                out.push(`${name}.${k}: ${kind === 'strings' ? 'a list of strings' : `a ${kind}`}`);
+                out.push(`${name}.${k}: ${{ strings: 'a list of strings', keeps: 'a list of {from, to}', models: 'job kind → model name', object: 'an object', number: 'a number', string: 'a string' }[kind]}`);
         }
     }
     const sub = r.commit?.subject;
     if (typeof sub === 'string' && !sub.includes('{key}'))
         out.push('commit.subject: must hold {key}');
+    for (const re of r.line?.private ?? []) {
+        try {
+            new RegExp(re);
+        }
+        catch {
+            out.push(`line.private: "${re}" is not a regexp`);
+        }
+    }
     const br = r.lanes?.branch;
     if (typeof br === 'string' && !br.includes('{n}'))
         out.push('lanes.branch: must hold {n}');
@@ -185,5 +204,19 @@ export function loadConfig(cwd = process.cwd()) {
             exclude: raw.commit?.exclude ?? [],
         },
         land: { scratch: raw.land?.scratch ?? '.claude/land' },
+        line: {
+            queue: raw.line?.queue ?? '.cache/workbench/queue.json',
+            check: raw.line?.check ?? '.cache/workbench/jobs/{key}/check.json',
+            private: raw.line?.private ?? [],
+            keep: raw.line?.keep ?? [],
+            ...(raw.line?.onTake ? { onTake: raw.line.onTake } : {}),
+            ...(raw.line?.onLanded ? { onLanded: raw.line.onLanded } : {}),
+            ...(raw.line?.prompt ? { prompt: raw.line.prompt } : {}),
+        },
+        agents: {
+            builder: { default: 'opus', ...(raw.agents?.builder ?? {}) },
+            reviewer: { model: raw.agents?.reviewer?.model ?? 'opus', context: 'fresh' },
+            secondLook: { model: raw.agents?.secondLook?.model ?? 'sonnet' },
+        },
     };
 }

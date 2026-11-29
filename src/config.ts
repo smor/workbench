@@ -38,6 +38,18 @@ export type Gate = {
   suite?: string;
 };
 
+/** which model does what on the line; model names are free text (the agent tool's: opus, sonnet, haiku, or a local one) */
+export type Agents = {
+  /** the builder's model by job kind; `default` for a kind not listed */
+  builder: Record<string, string>;
+  reviewer: { model: string; context: 'fresh' };
+  /** after blocking findings that include a visual one, fixed and green again: a second look at those only */
+  secondLook: { model: string };
+};
+
+/** a file kept when a job lands (its lane is reset after): `from` in the lane, `to` in the main checkout; `{key}` filled */
+export type Keep = { from: string; to: string };
+
 export type Config = {
   /** short name, used in labels (`local.<name>.<job>`), slot labels and notifications */
   name: string;
@@ -89,9 +101,28 @@ export type Config = {
     /** where landings make their scratch worktrees, relative to the repo */
     scratch: string;
   };
+  line: {
+    /** the queue, relative to the main checkout (its lock sits beside it) */
+    queue: string;
+    /** where a job's verdict is, relative to its lane: `{key}` filled */
+    check: string;
+    /** regexps over repo paths that belong to one job (a model's own folder): other paths are shared code */
+    private: string[];
+    /** files kept from the lane when its job lands */
+    keep: Keep[];
+    /** run in the lane after a job is taken (`{key}` filled): pictures of the start, a brief… */
+    onTake?: string;
+    /** run in the main checkout after jobs land (`{keys}`: the keys, space-separated) */
+    onLanded?: string;
+    /** the builder's prompt, relative to the main checkout (printed by take and next) */
+    prompt?: string;
+  };
+  agents: Agents;
 };
 
 type Raw = Partial<Pick<Config, 'name' | 'main' | 'clean' | 'night' | 'gate'>> & {
+  line?: Partial<Config['line']>;
+  agents?: { builder?: Record<string, string>; reviewer?: Partial<Agents['reviewer']>; secondLook?: Partial<Agents['secondLook']> };
   governor?: Partial<Config['governor']>;
   notify?: Partial<Config['notify']>;
   lanes?: Partial<Config['lanes']>;
@@ -133,8 +164,8 @@ export function findConfig(cwd: string): string | undefined {
   }
 }
 
-const TOP = new Set(['$schema', '$comment', 'name', 'main', 'governor', 'clean', 'night', 'notify', 'lanes', 'gate', 'commit', 'land', 'agents', 'sentinels']);
-type Kind = 'string' | 'number' | 'strings';
+const TOP = new Set(['$schema', '$comment', 'name', 'main', 'governor', 'clean', 'night', 'notify', 'lanes', 'gate', 'commit', 'land', 'line', 'agents', 'sentinels']);
+type Kind = 'string' | 'number' | 'strings' | 'keeps' | 'models' | 'object';
 /** the objects of workbench.json whose keys are known: each key's kind */
 const OBJECTS: Record<string, Record<string, Kind>> = {
   governor: { slots: 'number', dir: 'string', diskCleanGB: 'number', diskRefuseGB: 'number', memWaitPct: 'number', heavy: 'strings' },
@@ -143,8 +174,19 @@ const OBJECTS: Record<string, Record<string, Kind>> = {
   gate: { check: 'string', typecheck: 'string', affected: 'string', suite: 'string' },
   commit: { trailer: 'string', accept: 'strings', subject: 'string', exclude: 'strings' },
   land: { scratch: 'string' },
+  line: { queue: 'string', check: 'string', private: 'strings', keep: 'keeps', onTake: 'string', onLanded: 'string', prompt: 'string' },
+  agents: { builder: 'models', reviewer: 'object', secondLook: 'object' },
 };
-const isKind = (v: unknown, k: Kind) => (k === 'strings' ? Array.isArray(v) && v.every((x) => typeof x === 'string') : k === 'number' ? typeof v === 'number' && v >= 0 : typeof v === 'string');
+const isKind = (v: unknown, k: Kind): boolean => {
+  switch (k) {
+    case 'strings': return Array.isArray(v) && v.every((x) => typeof x === 'string');
+    case 'number': return typeof v === 'number' && v >= 0;
+    case 'string': return typeof v === 'string';
+    case 'keeps': return Array.isArray(v) && v.every((x) => typeof x?.from === 'string' && typeof x?.to === 'string');
+    case 'models': return typeof v === 'object' && v !== null && Object.values(v).every((x) => typeof x === 'string');
+    case 'object': return typeof v === 'object' && v !== null && !Array.isArray(v);
+  }
+};
 const AT = /^([01]?\d|2[0-3]):[0-5]\d$/;
 
 /** what is wrong with a raw config (unknown keys are errors: a typo would otherwise be silently ignored) */
@@ -162,11 +204,12 @@ export function problems(raw: unknown): string[] {
     for (const [k, v] of Object.entries(o)) {
       const kind = keys[k];
       if (!kind) out.push(`${name}: unknown key "${k}"`);
-      else if (!isKind(v, kind)) out.push(`${name}.${k}: ${kind === 'strings' ? 'a list of strings' : `a ${kind}`}`);
+      else if (!isKind(v, kind)) out.push(`${name}.${k}: ${{ strings: 'a list of strings', keeps: 'a list of {from, to}', models: 'job kind → model name', object: 'an object', number: 'a number', string: 'a string' }[kind]}`);
     }
   }
   const sub = (r.commit as { subject?: unknown } | undefined)?.subject;
   if (typeof sub === 'string' && !sub.includes('{key}')) out.push('commit.subject: must hold {key}');
+  for (const re of ((r.line as { private?: unknown } | undefined)?.private as string[] | undefined) ?? []) { try { new RegExp(re); } catch { out.push(`line.private: "${re}" is not a regexp`); } }
   const br = (r.lanes as { branch?: unknown } | undefined)?.branch;
   if (typeof br === 'string' && !br.includes('{n}')) out.push('lanes.branch: must hold {n}');
   if (r.clean !== undefined) {
@@ -246,5 +289,19 @@ export function loadConfig(cwd = process.cwd()): Config {
       exclude: raw.commit?.exclude ?? [],
     },
     land: { scratch: raw.land?.scratch ?? '.claude/land' },
+    line: {
+      queue: raw.line?.queue ?? '.cache/workbench/queue.json',
+      check: raw.line?.check ?? '.cache/workbench/jobs/{key}/check.json',
+      private: raw.line?.private ?? [],
+      keep: raw.line?.keep ?? [],
+      ...(raw.line?.onTake ? { onTake: raw.line.onTake } : {}),
+      ...(raw.line?.onLanded ? { onLanded: raw.line.onLanded } : {}),
+      ...(raw.line?.prompt ? { prompt: raw.line.prompt } : {}),
+    },
+    agents: {
+      builder: { default: 'opus', ...(raw.agents?.builder ?? {}) },
+      reviewer: { model: raw.agents?.reviewer?.model ?? 'opus', context: 'fresh' },
+      secondLook: { model: raw.agents?.secondLook?.model ?? 'sonnet' },
+    },
   };
 }
