@@ -17,21 +17,25 @@ Design: [smor/workbench: design](https://claude.ai/artifact/LsnYwuNGAVcA9ReNjSgt
 | `governor`: slots shared by every repo on the machine, disk and memory guards (macOS and Linux) | here (PR 1) |
 | `clean`: sweep leftovers by rule | here (PR 1) |
 | `schedule`: night jobs as launchd agents (macOS) or systemd user timers (Linux) | here (PR 1) |
-| `lanes`, `commit`, `land` | PR 2 |
+| `lanes`, `commit`, `land` | here (PR 2) |
 | `line` (queue, take, park, next) | PR 3 |
 | `nightly`, `sentinels`, forge adapter | PR 4 |
 | `affected` (tests a change can reach) | PR 6 |
+| `status`: every repo's dirty trees, unpushed commits and pin drift | PR 7 |
 
 ## Use it in a repo
 
-Workbench is TypeScript run directly by Node (22.18 or later, 24 recommended): no build step. Node only strips types
-outside `node_modules`, so a repo links it rather than installing a copy:
+Pin a release tag, as any dependency:
 
 ```json
-"devDependencies": { "@smor/workbench": "link:../workbench" }
+"devDependencies": { "@smor/workbench": "github:smor/workbench#v0.1.0" }
 ```
 
-with this repo cloned beside it (`~/dev/workbench`). In a pnpm monorepo it is `workspace:*` and nothing else changes.
+The compiled JavaScript is committed in `dist/` (CI checks it matches `src/`), so installing runs no build and needs
+only Node 22.18 or later. Never link workbench from a sibling folder: a repo must get the same workbench on every
+machine and in every lane until it bumps the tag. While developing workbench itself, `pnpm wb …` runs the TypeScript
+sources directly.
+
 Then add a `workbench.json` at the repo root (all fields optional):
 
 ```json
@@ -60,7 +64,29 @@ wb run [--heavy] [--label L] -- <cmd…>      run a command; under a slot with -
 wb clean [--dry]                            sweep what workbench.json's clean rules match
 wb schedule [<job>] [--print|--install|--remove] [--at HH:MM]
 wb config                                   the config in effect
+wb lane <n> [--reset|--remove]              a reused worktree for jobs, on lane-<n>
+wb commit <key> [--title T] [--body B] [--trailer 'K: v']… [--staged] [--onto B] [--no-rebase] [--dry] [--retest]
+wb land [--branches 'lane-*'] [--untested]
 ```
+
+## Commits and landings
+
+`wb commit` in a lane stages the job's changes, runs the repo's `gate.typecheck` and `gate.affected` on exactly the
+staged tree (everything else set aside), and commits only on green, with these trailers:
+
+| Trailer | Says |
+| --- | --- |
+| `Workbench-Job` | the job (507's `Speedrun-Model` is accepted too) |
+| `Tested-Affected` | `pass, <what ran> vs main <sha>` |
+| `Tested-Tree` | the tree the gates ran on |
+| from `.cache/workbench/run.json` and `--trailer` | `Task: smor/<repo>#<n>`, `Agent-Run`, `Model`, `Co-Authored-By`… |
+
+`wb land` in the main checkout moves main only to a tree that was tested: when main moved since, the combined tree's
+gates run in a scratch worktree first. `git log --grep` then answers what the machines did, and `git revert` undoes
+it. The trailer names are the ones smor/.github's shared AGENTS.md lists.
+
+A gate command can print `wb-summary: <text>` to say what it covered; otherwise the trailer uses the runner's test-file
+count.
 
 `wb run` is how a repo without its own CLI uses the governor: `wb run --heavy -- node scripts/gate.cjs` waits for a
 slot, refuses on a full disk, waits while memory is low, and passes the command's exit code through. Commands it
@@ -93,4 +119,5 @@ run without a login only after `sudo loginctl enable-linger <user>`; install say
 pnpm install
 pnpm typecheck
 pnpm test        # node --test, no other dependency
+pnpm build       # dist/, committed with the change that needs it
 ```
