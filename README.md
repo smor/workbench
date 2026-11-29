@@ -21,7 +21,7 @@ Design: [smor/workbench: design](https://claude.ai/artifact/LsnYwuNGAVcA9ReNjSgt
 | `line` (queue, take, park, built, review, next) | here (PR 3) |
 | `nightly`, `sentinels`, `notify`, forge adapter | here (PR 4) |
 | `affected` (tests a change can reach) | PR 6 |
-| `status`: every repo's dirty trees, unpushed commits and pin drift | PR 7 |
+| `status`: every repo's dirty trees, unpushed commits and pin drift | here (PR 7) |
 
 ## Use it in a repo
 
@@ -71,6 +71,7 @@ wb line [ls|add|take|built|review|next|park|answer|move|skip|stage|pause|resume|
 wb tree                                     the git tree of this checkout's sources now
 wb nightly [--ref main] [--forks n] [--no-notify]
 wb sentinels [--offline] [--pull] [--hook] | wb sentinels done <id>
+wb status [--offline] [--hook] [--strict]   every repo on this machine: dirty, unpushed, behind, worktrees, pin drift
 ```
 
 ## The line
@@ -152,6 +153,20 @@ build, or a `check` command that exits 0, the *Acceptance* line of a request mad
 `wb sentinels` says each task's stage (waiting, heads-up, ready); `--hook` prints only what needs the owner, for a
 session-start hook; `--pull` pulls and builds the upstream first. Issue states come through the forge adapter
 (GitHub's REST API through `gh` today), so another host can be added behind it.
+
+## Status of every repo
+
+`wb status` reads a manifest of the repos on this machine (`~/.config/workbench/repos.json`, or `WB_MANIFEST`):
+
+```json
+{ "repos": [ { "name": "507", "path": "~/dev/507" }, { "name": "verb-nurbs-ts", "path": "~/dev/verb-nurbs-ts" } ] }
+```
+
+For each it shows uncommitted changes, commits not pushed, commits on the remote not pulled, extra worktrees, and
+`link:` dependencies that point outside the repo. For each pinned dependency (`github:owner/repo#tag`) whose clone is
+in the manifest, it says how far that repo's main has moved past the pin. `--offline` skips the fetch, `--hook` prints
+only what needs attention (for a session-start hook), and `--strict` exits 1 when anything does. It runs outside any
+repo and needs no workbench.json.
 
 ## Develop
 

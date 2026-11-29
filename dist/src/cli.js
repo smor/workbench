@@ -13,6 +13,7 @@
  *   wb tree                          the git tree of this checkout's sources now (a check writes it in check.json)
  *   wb nightly [--ref main] [--forks n] [--no-notify]   the full suite in its own worktree, reported, red notified
  *   wb sentinels [--offline] [--pull] [--hook] | done <id>   work waiting on another repo
+ *   wb status [--offline] [--hook] [--strict]   every repo in the manifest: dirty, unpushed, behind, pin drift
  */
 import { spawn } from 'node:child_process';
 import { constants } from 'node:os';
@@ -28,6 +29,7 @@ import * as L from "./line.js";
 import { nightly } from "./nightly.js";
 import { check, loadWaiting, markDone, report } from "./sentinels.js";
 import { resolve } from 'node:path';
+import { describeStatus, status } from "./status.js";
 const USAGE = `usage: wb <load|run|clean|schedule|config> …
   wb load
   wb run [--heavy] [--label L] -- <cmd…>
@@ -40,7 +42,8 @@ const USAGE = `usage: wb <load|run|clean|schedule|config> …
   wb line [ls|add|take|built|review|next|park|answer|move|skip|stage|pause|resume|lanes|land] …
   wb tree
   wb nightly [--ref main] [--forks n] [--no-notify]
-  wb sentinels [--offline] [--pull] [--hook] | wb sentinels done <id>`;
+  wb sentinels [--offline] [--pull] [--hook] | wb sentinels done <id>
+  wb status [--offline] [--hook] [--strict]`;
 const LINE_USAGE = `usage:
   wb line [ls]
   wb line add <key…> [--kind k] [--title t] [--note n] [--top]
@@ -93,6 +96,15 @@ export async function main(argv, cwd = process.cwd()) {
     if (!cmd || cmd === 'help' || cmd === '--help') {
         console.log(USAGE);
         return cmd ? 0 : 2;
+    }
+    if (cmd === 'status') {
+        // machine-wide: no repo config needed
+        const { flags } = parse(args);
+        const s = status({ online: !flags.offline });
+        const text = describeStatus(s, { hook: !!flags.hook });
+        if (text)
+            console.log(text);
+        return flags.strict && s.some((r) => r.problems.length) ? 1 : 0;
     }
     const cfg = loadConfig(cwd);
     switch (cmd) {
