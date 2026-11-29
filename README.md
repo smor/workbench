@@ -135,7 +135,9 @@ refuse under 8 GB, wait under 15 % free memory.
 ## Night jobs
 
 `wb nightly` runs `gate.suite` on main's tip in its own full worktree (`.claude/nightly`), under one governor slot, with
-`{forks}` (half the cores) and `{report}` (a path for a vitest or jest JSON report) filled in. The report goes to
+`{forks}` (half the cores) and `{report}` (a path for a vitest, jest or mocha JSON report) filled in. Pass or fail is
+the suite's exit code; the report only names the red tests and the slowest files, so a suite with none still works
+(`latest.md` then holds the end of its log). With mocha: `mocha --reporter json --reporter-option output={report}`. The report goes to
 `.cache/workbench/nightly/` (`latest.md`, `history.jsonl`, the log). Red, or a run that failed before the suite, is
 pushed to `notify.ntfy` (and a macOS notification on the Mac); green is silent. Add it to `night` to run it every
 night: `{ "job": "nightly", "at": "03:30" }`.
