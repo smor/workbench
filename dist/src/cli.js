@@ -11,6 +11,8 @@
  *   wb land [--branches 'lane-*'] [--untested]
  *   wb line …                        the queue of jobs (line.ts: wb line help)
  *   wb tree                          the git tree of this checkout's sources now (a check writes it in check.json)
+ *   wb nightly [--ref main] [--forks n] [--no-notify]   the full suite in its own worktree, reported, red notified
+ *   wb sentinels [--offline] [--pull] [--hook] | done <id>   work waiting on another repo
  */
 import { spawn } from 'node:child_process';
 import { constants } from 'node:os';
@@ -23,6 +25,9 @@ import { commitJob, retestJob } from "./commit.js";
 import { landOnce } from "./land.js";
 import { createLane, laneBranch, lanePath, mainOf, prepareLane, removeLane } from "./lanes.js";
 import * as L from "./line.js";
+import { nightly } from "./nightly.js";
+import { check, loadWaiting, markDone, report } from "./sentinels.js";
+import { resolve } from 'node:path';
 const USAGE = `usage: wb <load|run|clean|schedule|config> …
   wb load
   wb run [--heavy] [--label L] -- <cmd…>
@@ -33,7 +38,9 @@ const USAGE = `usage: wb <load|run|clean|schedule|config> …
   wb commit <key> [--title T] [--body B] [--trailer 'K: v']… [--staged] [--onto B] [--no-rebase] [--dry] [--retest]
   wb land [--branches 'lane-*'] [--untested]
   wb line [ls|add|take|built|review|next|park|answer|move|skip|stage|pause|resume|lanes|land] …
-  wb tree`;
+  wb tree
+  wb nightly [--ref main] [--forks n] [--no-notify]
+  wb sentinels [--offline] [--pull] [--hook] | wb sentinels done <id>`;
 const LINE_USAGE = `usage:
   wb line [ls]
   wb line add <key…> [--kind k] [--title t] [--note n] [--top]
@@ -202,6 +209,36 @@ ${r.message ?? r.error ?? ''}`);
             if (!r.landed.length)
                 console.log(`nothing landed${r.waiting.length ? `:\n${r.waiting.map((w) => `  ${w.branch || '-'}: ${w.why}`).join('\n')}` : ''}`);
             return r.conflicts.length || r.failed.length ? 1 : 0;
+        }
+        case 'nightly': {
+            const { flags } = parse(args, ['ref', 'forks']);
+            const o = { ...(typeof flags.ref === 'string' ? { ref: flags.ref } : {}), ...(typeof flags.forks === 'string' ? { forks: Number(flags.forks) } : {}), notify: !flags['no-notify'] };
+            return withSlot(cfg, `nightly ${cfg.name}`, () => nightly(cfg, o));
+        }
+        case 'sentinels': {
+            const { flags, pos } = parse(args);
+            if (!cfg.sentinels.length) {
+                if (!flags.hook)
+                    console.log(`no sentinels in ${cfg.file ?? 'workbench.json (none found)'}`);
+                return 0;
+            }
+            const files = cfg.sentinels.map((f) => resolve(cfg.root, f));
+            if (pos[0] === 'done') {
+                const file = files.find((f) => loadWaiting(f).tasks.some((t) => t.id === pos[1]));
+                if (!file) {
+                    console.error(`no waiting task ${pos[1] ?? '(none given)'}`);
+                    return 1;
+                }
+                markDone(file, pos[1]);
+                console.log(`${pos[1]}: done`);
+                return 0;
+            }
+            for (const file of files) {
+                const text = report(check({ root: cfg.root, file, online: !flags.offline, pull: !!flags.pull }), { hook: !!flags.hook, name: cfg.name });
+                if (text)
+                    console.log(text);
+            }
+            return 0;
         }
         case 'tree':
             console.log(L.worktreeTree(cwd));

@@ -54,6 +54,7 @@ const OBJECTS = {
     land: { scratch: 'string' },
     line: { queue: 'string', check: 'string', private: 'strings', keep: 'keeps', onTake: 'string', onLanded: 'string', prompt: 'string' },
     agents: { builder: 'models', reviewer: 'object', secondLook: 'object' },
+    nightly: { reports: 'string', worktree: 'string' },
 };
 const isKind = (v, k) => {
     switch (k) {
@@ -95,6 +96,8 @@ export function problems(raw) {
                 out.push(`${name}.${k}: ${{ strings: 'a list of strings', keeps: 'a list of {from, to}', models: 'job kind → model name', object: 'an object', number: 'a number', string: 'a string' }[kind]}`);
         }
     }
+    if (r.sentinels !== undefined && typeof r.sentinels !== 'string' && !isKind(r.sentinels, 'strings'))
+        out.push('sentinels: a path, or a list of paths');
     const sub = r.commit?.subject;
     if (typeof sub === 'string' && !sub.includes('{key}'))
         out.push('commit.subject: must hold {key}');
@@ -218,5 +221,7 @@ export function loadConfig(cwd = process.cwd()) {
             reviewer: { model: raw.agents?.reviewer?.model ?? 'opus', context: 'fresh' },
             secondLook: { model: raw.agents?.secondLook?.model ?? 'sonnet' },
         },
+        nightly: { reports: raw.nightly?.reports ?? '.cache/workbench/nightly', worktree: raw.nightly?.worktree ?? '.claude/nightly' },
+        sentinels: typeof raw.sentinels === 'string' ? [raw.sentinels] : raw.sentinels ?? [],
     };
 }

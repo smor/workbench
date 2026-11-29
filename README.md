@@ -19,7 +19,7 @@ Design: [smor/workbench: design](https://claude.ai/artifact/LsnYwuNGAVcA9ReNjSgt
 | `schedule`: night jobs as launchd agents (macOS) or systemd user timers (Linux) | here (PR 1) |
 | `lanes`, `commit`, `land` | here (PR 2) |
 | `line` (queue, take, park, built, review, next) | here (PR 3) |
-| `nightly`, `sentinels`, forge adapter | PR 4 |
+| `nightly`, `sentinels`, `notify`, forge adapter | here (PR 4) |
 | `affected` (tests a change can reach) | PR 6 |
 | `status`: every repo's dirty trees, unpushed commits and pin drift | PR 7 |
 
@@ -69,6 +69,8 @@ wb commit <key> [--title T] [--body B] [--trailer 'K: v']… [--staged] [--onto 
 wb land [--branches 'lane-*'] [--untested]
 wb line [ls|add|take|built|review|next|park|answer|move|skip|stage|pause|resume|lanes|land] …
 wb tree                                     the git tree of this checkout's sources now
+wb nightly [--ref main] [--forks n] [--no-notify]
+wb sentinels [--offline] [--pull] [--hook] | wb sentinels done <id>
 ```
 
 ## The line
@@ -131,10 +133,25 @@ refuse under 8 GB, wait under 15 % free memory.
 
 ## Night jobs
 
+`wb nightly` runs `gate.suite` on main's tip in its own full worktree (`.claude/nightly`), under one governor slot, with
+`{forks}` (half the cores) and `{report}` (a path for a vitest or jest JSON report) filled in. The report goes to
+`.cache/workbench/nightly/` (`latest.md`, `history.jsonl`, the log). Red, or a run that failed before the suite, is
+pushed to `notify.ntfy` (and a macOS notification on the Mac); green is silent. Add it to `night` to run it every
+night: `{ "job": "nightly", "at": "03:30" }`.
+
 `wb schedule --install` installs every job in `night`: on macOS `~/Library/LaunchAgents/local.<name>.<job>.plist`
 (the same bytes 507's launchd.ts wrote, so it replaces 507's agents in place), on Linux
 `~/.config/systemd/user/wb-<name>-<job>.{service,timer}` with `Persistent=true`. On a headless Linux box, user timers
 run without a login only after `sudo loginctl enable-linger <user>`; install says so when it is needed.
+
+## Sentinels: work waiting on another repo
+
+A waiting file (workbench.json `sentinels`) lists what this repo waits for upstream, each task with its watches (the
+upstream's issues, commit subjects on its main) and how to tell it is done: a probe module run against the upstream's
+build, or a `check` command that exits 0, the *Acceptance* line of a request made with smor/.github's request form.
+`wb sentinels` says each task's stage (waiting, heads-up, ready); `--hook` prints only what needs the owner, for a
+session-start hook; `--pull` pulls and builds the upstream first. Issue states come through the forge adapter
+(GitHub's REST API through `gh` today), so another host can be added behind it.
 
 ## Develop
 
