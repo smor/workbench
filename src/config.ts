@@ -26,6 +26,18 @@ export type CleanRule = {
  */
 export type NightJob = { job: string; at: string; run?: string; log?: string };
 
+/** the repo's own commands, run with `sh -c`; `{onto}`, `{key}`, `{main}` (the main checkout) are filled in */
+export type Gate = {
+  /** writes the job's verdict (`.cache/workbench/jobs/<key>/check.json`): run by builders, read by `line next` */
+  check?: string;
+  /** run before a commit and a landing, on exactly the tree committed */
+  typecheck?: string;
+  /** the tests a change against `{onto}` can reach; green is the `Tested-Affected` trailer */
+  affected?: string;
+  /** every test (the nightly) */
+  suite?: string;
+};
+
 export type Config = {
   /** short name, used in labels (`local.<name>.<job>`), slot labels and notifications */
   name: string;
@@ -47,11 +59,44 @@ export type Config = {
   clean: CleanRule[];
   night: NightJob[];
   notify: { ntfy?: string };
+  lanes: {
+    /** where lanes live, relative to the repo */
+    dir: string;
+    /** a lane's branch, `{n}` its number */
+    branch: string;
+    max: number;
+    /** paths a lane never checks out (`/catalog/originals/*`): read from the main checkout instead */
+    sparseExclude: string[];
+    /** run in a new lane, and in land's scratch worktree before a retest (`pnpm install --offline --frozen-lockfile`) */
+    setup?: string;
+    /** untracked files under these paths are removed when a lane is reset (default: the whole tree; ignored files stay) */
+    cleanPaths: string[];
+    /** removed when a lane is reset, ignored or not: the last job's outputs */
+    resetPaths: string[];
+  };
+  gate: Gate;
+  commit: {
+    /** the trailer naming a job's commit */
+    trailer: string;
+    /** older trailers that name a job's commit too (507's `Speedrun-Model`) */
+    accept: string[];
+    /** the subject: `{key}` and `{title}` */
+    subject: string;
+    /** globs never staged by `wb commit` (scratch: `tmp/**`, `*.local.*`) */
+    exclude: string[];
+  };
+  land: {
+    /** where landings make their scratch worktrees, relative to the repo */
+    scratch: string;
+  };
 };
 
-type Raw = Partial<Omit<Config, 'root' | 'file' | 'governor' | 'notify'>> & {
+type Raw = Partial<Pick<Config, 'name' | 'main' | 'clean' | 'night' | 'gate'>> & {
   governor?: Partial<Config['governor']>;
   notify?: Partial<Config['notify']>;
+  lanes?: Partial<Config['lanes']>;
+  commit?: Partial<Config['commit']>;
+  land?: Partial<Config['land']>;
 };
 
 /** an environment variable by its workbench name, then its 507 name (read during the move from 507) */
@@ -88,8 +133,18 @@ export function findConfig(cwd: string): string | undefined {
   }
 }
 
-const TOP = new Set(['$schema', '$comment', 'name', 'main', 'governor', 'clean', 'night', 'notify', 'lanes', 'gate', 'agents', 'sentinels', 'trailers']);
-const GOV = new Set(['slots', 'dir', 'diskCleanGB', 'diskRefuseGB', 'memWaitPct', 'heavy']);
+const TOP = new Set(['$schema', '$comment', 'name', 'main', 'governor', 'clean', 'night', 'notify', 'lanes', 'gate', 'commit', 'land', 'agents', 'sentinels']);
+type Kind = 'string' | 'number' | 'strings';
+/** the objects of workbench.json whose keys are known: each key's kind */
+const OBJECTS: Record<string, Record<string, Kind>> = {
+  governor: { slots: 'number', dir: 'string', diskCleanGB: 'number', diskRefuseGB: 'number', memWaitPct: 'number', heavy: 'strings' },
+  notify: { ntfy: 'string' },
+  lanes: { dir: 'string', branch: 'string', max: 'number', sparseExclude: 'strings', setup: 'string', cleanPaths: 'strings', resetPaths: 'strings' },
+  gate: { check: 'string', typecheck: 'string', affected: 'string', suite: 'string' },
+  commit: { trailer: 'string', accept: 'strings', subject: 'string', exclude: 'strings' },
+  land: { scratch: 'string' },
+};
+const isKind = (v: unknown, k: Kind) => (k === 'strings' ? Array.isArray(v) && v.every((x) => typeof x === 'string') : k === 'number' ? typeof v === 'number' && v >= 0 : typeof v === 'string');
 const AT = /^([01]?\d|2[0-3]):[0-5]\d$/;
 
 /** what is wrong with a raw config (unknown keys are errors: a typo would otherwise be silently ignored) */
@@ -100,13 +155,20 @@ export function problems(raw: unknown): string[] {
   for (const k of Object.keys(r)) if (!TOP.has(k)) out.push(`unknown key "${k}"`);
   if (r.name !== undefined && (typeof r.name !== 'string' || !/^[a-z0-9][a-z0-9._-]*$/i.test(r.name))) out.push('name: letters, digits, . _ - only');
   if (r.main !== undefined && typeof r.main !== 'string') out.push('main: a branch name');
-  if (r.governor !== undefined) {
-    if (typeof r.governor !== 'object' || r.governor === null) out.push('governor: an object');
-    else for (const [k, v] of Object.entries(r.governor)) {
-      if (!GOV.has(k)) out.push(`governor: unknown key "${k}"`);
-      else if (k === 'heavy' ? !Array.isArray(v) || v.some((x) => typeof x !== 'string') : k === 'dir' ? typeof v !== 'string' : typeof v !== 'number' || v < 0) out.push(`governor.${k}: wrong type`);
+  for (const [name, keys] of Object.entries(OBJECTS)) {
+    const o = r[name];
+    if (o === undefined) continue;
+    if (typeof o !== 'object' || o === null || Array.isArray(o)) { out.push(`${name}: an object`); continue; }
+    for (const [k, v] of Object.entries(o)) {
+      const kind = keys[k];
+      if (!kind) out.push(`${name}: unknown key "${k}"`);
+      else if (!isKind(v, kind)) out.push(`${name}.${k}: ${kind === 'strings' ? 'a list of strings' : `a ${kind}`}`);
     }
   }
+  const sub = (r.commit as { subject?: unknown } | undefined)?.subject;
+  if (typeof sub === 'string' && !sub.includes('{key}')) out.push('commit.subject: must hold {key}');
+  const br = (r.lanes as { branch?: unknown } | undefined)?.branch;
+  if (typeof br === 'string' && !br.includes('{n}')) out.push('lanes.branch: must hold {n}');
   if (r.clean !== undefined) {
     if (!Array.isArray(r.clean)) out.push('clean: a list of rules');
     else r.clean.forEach((c: unknown, i) => {
@@ -167,5 +229,22 @@ export function loadConfig(cwd = process.cwd()): Config {
     clean: raw.clean ?? [],
     night: raw.night ?? [],
     notify: ntfy ? { ntfy } : {},
+    lanes: {
+      dir: raw.lanes?.dir ?? '.claude/lanes',
+      branch: raw.lanes?.branch ?? 'lane-{n}',
+      max: raw.lanes?.max ?? 2,
+      sparseExclude: raw.lanes?.sparseExclude ?? [],
+      ...(raw.lanes?.setup ? { setup: raw.lanes.setup } : {}),
+      cleanPaths: raw.lanes?.cleanPaths ?? ['.'],
+      resetPaths: raw.lanes?.resetPaths ?? [],
+    },
+    gate: raw.gate ?? {},
+    commit: {
+      trailer: raw.commit?.trailer ?? 'Workbench-Job',
+      accept: raw.commit?.accept ?? ['Speedrun-Model'],
+      subject: raw.commit?.subject ?? '{key} {title}',
+      exclude: raw.commit?.exclude ?? [],
+    },
+    land: { scratch: raw.land?.scratch ?? '.claude/land' },
   };
 }

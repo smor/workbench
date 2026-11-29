@@ -10,8 +10,9 @@ const wb = (cwd: string, ...a: string[]) => spawnSync(process.execPath, [BIN, ..
 
 describe('wb', () => {
   it('parses flags, values and the command after --', () => {
-    assert.deepEqual(parse(['--heavy', '--label', 'x', '--', 'pnpm', '--silent'], ['label']), { flags: { heavy: true, label: 'x' }, pos: [], rest: ['pnpm', '--silent'] });
-    assert.deepEqual(parse(['nightly', '--at=04:00', '--print']), { flags: { at: '04:00', print: true }, pos: ['nightly'], rest: [] });
+    assert.deepEqual(parse(['--heavy', '--label', 'x', '--', 'pnpm', '--silent'], ['label']), { flags: { heavy: true, label: 'x' }, pos: [], rest: ['pnpm', '--silent'], many: { label: ['x'] } });
+    assert.deepEqual(parse(['24', '--trailer', 'A: 1', '--trailer', 'B: 2'], ['trailer']).many, { trailer: ['A: 1', 'B: 2'] });
+    assert.deepEqual(parse(['nightly', '--at=04:00', '--print']), { flags: { at: '04:00', print: true }, pos: ['nightly'], rest: [], many: { at: ['04:00'] } });
   });
   it('run: the command\'s exit code is wb\'s', () => {
     const r = tmp();
@@ -28,5 +29,23 @@ describe('wb', () => {
     const bad = wb(r, 'load');
     assert.equal(bad.status, 1);
     assert.match(bad.stderr, /workbench\.json:\n {2}night\[0\]: at is HH:MM/);
+  });
+});
+
+describe('wb: one job end to end', () => {
+  it('lane, commit in the lane (gates from workbench.json), land from main', async () => {
+    const { repo } = await import('./helpers.ts');
+    const { root, git } = repo({ gate: { affected: 'echo "wb-summary: all fine"' } });
+    const lane = wb(root, 'lane', '1').stdout.trim();
+    assert.equal(lane, join(root, '.claude/lanes/1'));
+    writeFileSync(join(lane, 'docs/a.md'), 'one\ntwo\n');
+    const c = wb(lane, 'commit', '7', '--title', 'Second line', '--trailer', 'Task: smor/x#7', '--trailer', 'Model: opus');
+    assert.equal(c.status, 0, c.stderr);
+    assert.match(c.stdout, /^committed [0-9a-f]{7} · up to date/);
+    const l = wb(root, 'land');
+    assert.equal(l.status, 0, l.stderr);
+    assert.match(l.stdout, /landed [0-9a-f]{7} 7 Second line {2}\(lane-1\)/);
+    assert.equal(git('log', '-1', '--format=%(trailers:key=Task,valueonly)').trim(), 'smor/x#7');
+    assert.match(git('log', '-1', '--format=%(trailers:key=Tested-Affected,valueonly)'), /^pass, all fine vs main [0-9a-f]{7}/);
   });
 });
