@@ -39,6 +39,8 @@ describe('workbench.json', () => {
   it('a typo is an error, not a silent default', () => {
     assert.deepEqual(problems({ nmae: 'x' }), ['unknown key "nmae"']);
     assert.deepEqual(problems({ governor: { slot: 2 } }), ['governor: unknown key "slot"']);
+    assert.deepEqual(problems({ governor: { heavy: 'x' }, lanes: { max: '2' } }), ['governor.heavy: a list of strings', 'lanes.max: a number']);
+    assert.deepEqual(problems({ commit: { subject: '{title}' }, lanes: { branch: 'lane' } }), ['commit.subject: must hold {key}', 'lanes.branch: must hold {n}']);
     assert.deepEqual(problems({ night: [{ job: 'nightly', at: '3h30' }] }), ['night[0]: at is HH:MM']);
     assert.deepEqual(problems({ clean: [{ glob: '$TMPDIR/*/x' }] }), ['clean[0]: * only in the last part of the path']);
     assert.deepEqual(problems({ clean: [{ glob: '$TMPDIR/x-*', olderThan: 'a day' }] }), ['clean[0].olderThan: like 10m, 2h, 1d']);

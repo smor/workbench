@@ -6,6 +6,9 @@
  *   wb clean [--dry]                 sweep the leftovers workbench.json's `clean` lists
  *   wb schedule [<job>] [--print|--install|--remove] [--at HH:MM]   the night jobs (launchd or systemd)
  *   wb config                        the config in effect, as JSON
+ *   wb lane <n> [--reset|--remove]   create lane n (or reset it to main, or remove it)
+ *   wb commit <key> [--title T] [--body B] [--trailer 'K: v']… [--staged] [--onto B] [--no-rebase] [--dry] [--retest]
+ *   wb land [--branches 'lane-*'] [--untested]
  */
 import { spawn } from 'node:child_process';
 import { constants } from 'node:os';
@@ -13,28 +16,37 @@ import { clean, freeBytes, gb } from './clean.ts';
 import { loadConfig, type Config, type NightJob } from './config.ts';
 import { holders, isHeavy, memoryFree, withSlot } from './governor.ts';
 import { install, platformOf, remove, render } from './schedule.ts';
+import { commitJob, retestJob } from './commit.ts';
+import { landOnce } from './land.ts';
+import { createLane, laneBranch, prepareLane, removeLane } from './lanes.ts';
 
 const USAGE = `usage: wb <load|run|clean|schedule|config> …
   wb load
   wb run [--heavy] [--label L] -- <cmd…>
   wb clean [--dry]
   wb schedule [<job>] [--print|--install|--remove] [--at HH:MM]
-  wb config`;
+  wb config
+  wb lane <n> [--reset|--remove]
+  wb commit <key> [--title T] [--body B] [--trailer 'K: v']… [--staged] [--onto B] [--no-rebase] [--dry] [--retest]
+  wb land [--branches 'lane-*'] [--untested]`;
 
-/** flags before `--` (`--x` → true, `--x v` → v when x takes a value), positionals, and everything after `--` */
-export function parse(argv: string[], valued: string[] = []): { flags: Record<string, string | true>; pos: string[]; rest: string[] } {
-  const flags: Record<string, string | true> = {}, pos: string[] = [];
+/**
+ * flags before `--` (`--x` → true, `--x v` → v when x takes a value; a flag given twice keeps each value in `many`),
+ * positionals, and everything after `--`
+ */
+export function parse(argv: string[], valued: string[] = []): { flags: Record<string, string | true>; pos: string[]; rest: string[]; many: Record<string, string[]> } {
+  const flags: Record<string, string | true> = {}, pos: string[] = [], many: Record<string, string[]> = {};
   const dd = argv.indexOf('--');
   const head = dd < 0 ? argv : argv.slice(0, dd), rest = dd < 0 ? [] : argv.slice(dd + 1);
   for (let i = 0; i < head.length; i++) {
     const a = head[i]!;
     if (!a.startsWith('--')) { pos.push(a); continue; }
     const [k, v] = a.slice(2).split('=', 2) as [string, string | undefined];
-    if (v !== undefined) flags[k] = v;
-    else if (valued.includes(k) && i + 1 < head.length) flags[k] = head[++i]!;
-    else flags[k] = true;
+    const val = v !== undefined ? v : valued.includes(k) && i + 1 < head.length ? head[++i]! : true;
+    flags[k] = val;
+    if (typeof val === 'string') (many[k] ??= []).push(val);
   }
-  return { flags, pos, rest };
+  return { flags, pos, rest, many };
 }
 
 /** a child with our stdio; its exit code is ours (killed by a signal: 128 + the signal's number, as a shell says) */
@@ -90,6 +102,43 @@ export async function main(argv: string[], cwd = process.cwd()): Promise<number>
       if (flags.print) { for (const j of jobs) for (const [f, text] of Object.entries(render(cfg, j))) console.log(`# ${f}\n${text}`); return 0; }
       for (const j of jobs) console.log(`${j.job.padEnd(12)} ${j.at}  ${j.run ?? `wb ${j.job}`}  (${platformOf() ?? 'no scheduler here'}; --print, --install or --remove)`);
       return 0;
+    }
+    case 'lane': {
+      const { flags, pos } = parse(args);
+      const n = Number(pos[0]);
+      if (!Number.isInteger(n) || n < 1) { console.error('usage: wb lane <n> [--reset|--remove]'); return 2; }
+      if (flags.remove) { const r = removeLane(cfg, n); console.log(`lane ${n} removed${r.branchKept ? ` (branch ${laneBranch(cfg, n)} kept: it carries work main lacks)` : ''}`); return 0; }
+      console.log(flags.reset ? prepareLane(cfg, n) : createLane(cfg, n));
+      return 0;
+    }
+    case 'commit': {
+      const { flags, pos, many } = parse(args, ['title', 'body', 'trailer', 'onto']);
+      const key = pos[0];
+      if (!key) { console.error('usage: wb commit <key> [--title T] [--body B] [--trailer \'K: v\']… [--staged] [--onto B] [--no-rebase] [--dry] [--retest]'); return 2; }
+      const str = (k: string) => (typeof flags[k] === 'string' ? flags[k] : undefined);
+      if (flags.retest) {
+        const r = retestJob({ cfg, dir: cwd, key, ...(str('onto') ? { onto: str('onto')! } : {}) });
+        console.log(r.ok ? `re-tested ${r.sha} (${r.rebase})` : `wb commit --retest: ${r.error}`);
+        return r.ok ? 0 : 1;
+      }
+      const r = commitJob({
+        cfg, dir: cwd, key,
+        ...(str('title') ? { title: str('title')! } : {}), ...(str('body') ? { body: str('body')! } : {}), ...(str('onto') ? { onto: str('onto')! } : {}),
+        trailers: many.trailer ?? [], staged: !!flags.staged, rebase: !flags['no-rebase'], dry: !!flags.dry,
+      });
+      if (flags.dry) { console.log(`would stage: ${r.staged.join(', ') || 'nothing'}${r.left.length ? `
+left out: ${r.left.join(', ')}` : ''}
+
+${r.message ?? r.error ?? ''}`); return r.ok ? 0 : 1; }
+      if (!r.ok) { console.error(`wb commit: ${r.error}`); return 1; }
+      console.log(`committed ${r.sha}${r.rebase ? ` · ${r.rebase}` : ''}${r.left.length ? ` · left out: ${r.left.join(', ')}` : ''}`);
+      return 0;
+    }
+    case 'land': {
+      const { flags } = parse(args, ['branches']);
+      const r = landOnce(cfg, { ...(typeof flags.branches === 'string' ? { pattern: flags.branches } : {}), untested: !!flags.untested });
+      if (!r.landed.length) console.log(`nothing landed${r.waiting.length ? `:\n${r.waiting.map((w) => `  ${w.branch || '-'}: ${w.why}`).join('\n')}` : ''}`);
+      return r.conflicts.length || r.failed.length ? 1 : 0;
     }
     default:
       console.error(USAGE);

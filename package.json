@@ -4,13 +4,24 @@
   "description": "The loop shared by smor's repos: a queue of jobs on reused worktrees, a machine-wide governor, tested commits and landings, night jobs and cross-repo sentinels.",
   "license": "MIT",
   "type": "module",
-  "engines": { "node": ">=22.18" },
-  "bin": { "wb": "bin/wb.ts" },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "bin": {
+    "wb": "dist/bin/wb.js"
+  },
   "exports": {
-    ".": "./src/index.ts",
-    "./*": "./src/*.ts"
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "default": "./dist/src/index.js"
+    },
+    "./*": {
+      "types": "./dist/src/*.d.ts",
+      "default": "./dist/src/*.js"
+    }
   },
   "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "test": "node --test \"test/*.test.ts\"",
     "typecheck": "tsc -p .",
     "wb": "node bin/wb.ts"
@@ -18,5 +29,10 @@
   "devDependencies": {
     "@types/node": "^24.0.0",
     "typescript": "^5.9.0"
-  }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ]
 }

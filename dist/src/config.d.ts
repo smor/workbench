@@ -1,0 +1,98 @@
+/** a sweep rule for `clean`: what matches `glob` (one `*` segment at most, in the last part) and is older than `olderThan` */
+export type CleanRule = {
+    glob: string;
+    /** `10m`, `1d`, `2h`: anything touched more recently may belong to a running job (default 10m) */
+    olderThan?: string;
+    /** only a directory holding this file (a Chrome profile: `Local State`) */
+    holding?: string;
+    why?: string;
+};
+/**
+ * a scheduled job: `run` in the repo root at `at` (HH:MM) every day (no `run`: `wb <job>`), its output appended to
+ * `log` (default `.cache/workbench/night/<job>.log`)
+ */
+export type NightJob = {
+    job: string;
+    at: string;
+    run?: string;
+    log?: string;
+};
+/** the repo's own commands, run with `sh -c`; `{onto}`, `{key}`, `{main}` (the main checkout) are filled in */
+export type Gate = {
+    /** writes the job's verdict (`.cache/workbench/jobs/<key>/check.json`): run by builders, read by `line next` */
+    check?: string;
+    /** run before a commit and a landing, on exactly the tree committed */
+    typecheck?: string;
+    /** the tests a change against `{onto}` can reach; green is the `Tested-Affected` trailer */
+    affected?: string;
+    /** every test (the nightly) */
+    suite?: string;
+};
+export type Config = {
+    /** short name, used in labels (`local.<name>.<job>`), slot labels and notifications */
+    name: string;
+    /** the branch jobs land on */
+    main: string;
+    root: string;
+    /** the file the config came from; undefined when defaults are used */
+    file?: string;
+    governor: {
+        slots: number;
+        /** where the slot files live: one directory per machine, shared by every repo */
+        dir: string;
+        diskCleanGB: number;
+        diskRefuseGB: number;
+        memWaitPct: number;
+        /** command prefixes that take a slot under `wb run` (`"pnpm 507 check"`, `"node scripts/gate.cjs"`) */
+        heavy: string[];
+    };
+    clean: CleanRule[];
+    night: NightJob[];
+    notify: {
+        ntfy?: string;
+    };
+    lanes: {
+        /** where lanes live, relative to the repo */
+        dir: string;
+        /** a lane's branch, `{n}` its number */
+        branch: string;
+        max: number;
+        /** paths a lane never checks out (`/catalog/originals/*`): read from the main checkout instead */
+        sparseExclude: string[];
+        /** run in a new lane, and in land's scratch worktree before a retest (`pnpm install --offline --frozen-lockfile`) */
+        setup?: string;
+        /** untracked files under these paths are removed when a lane is reset (default: the whole tree; ignored files stay) */
+        cleanPaths: string[];
+        /** removed when a lane is reset, ignored or not: the last job's outputs */
+        resetPaths: string[];
+    };
+    gate: Gate;
+    commit: {
+        /** the trailer naming a job's commit */
+        trailer: string;
+        /** older trailers that name a job's commit too (507's `Speedrun-Model`) */
+        accept: string[];
+        /** the subject: `{key}` and `{title}` */
+        subject: string;
+        /** globs never staged by `wb commit` (scratch: `tmp/**`, `*.local.*`) */
+        exclude: string[];
+    };
+    land: {
+        /** where landings make their scratch worktrees, relative to the repo */
+        scratch: string;
+    };
+};
+/** an environment variable by its workbench name, then its 507 name (read during the move from 507) */
+export declare function env(name: string, legacy?: string): string | undefined;
+/** `~/x`, `$TMPDIR/x`, `$HOME/x` → absolute; a relative path is the repo's */
+export declare function expand(p: string, root: string): string;
+/** the repo root above `cwd` (the nearest `.git`, a file in a worktree or a directory), else cwd */
+export declare function repoRoot(cwd: string): string;
+/** the nearest workbench.json from cwd up to the repo root */
+export declare function findConfig(cwd: string): string | undefined;
+/** what is wrong with a raw config (unknown keys are errors: a typo would otherwise be silently ignored) */
+export declare function problems(raw: unknown): string[];
+/** `10m` → ms; undefined when it doesn't parse */
+export declare function ms(s: string): number | undefined;
+/** the config for the repo around `cwd`: the file's values over the defaults, then the environment over both */
+export declare function loadConfig(cwd?: string): Config;
