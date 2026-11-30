@@ -117,7 +117,7 @@ Rules that matter are enforced, not only written here. From hardest to softest:
    machine, Claude or not. The shared ones live in `.githooks/smor/`, synced from smor/.github.
 3. **Claude Code**: `.claude/settings.json` denies bypassing them (`--no-verify`, force push,
    changing core.hooksPath, merging a PR, editing `.githooks/` or the settings themselves). On
-   the owner's machines, a guard from smor/dotfiles (`~/.claude/hooks/smor-guard`) also stops
+   the owner's machines, a guard from smor/dotfiles (`~/.claude/hooks/repo-guard`) also stops
    a session from writing to or committing in another repository's checkout.
 4. **This file**: the why, and everything a check can't see.
 
