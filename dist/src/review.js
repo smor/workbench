@@ -293,3 +293,37 @@ export function poll(cfg, o = {}) {
     }
     return out;
 }
+/**
+ * `wb review <key>`: a job's PR checked out in its own worktree (`.claude/review/<key>`, kept out of git), set up
+ * (`lanes.setup`), for the owner to try it before merging. Returns its path.
+ */
+export function checkout(cfg, key) {
+    const git = gitIn(cfg.root), branch = fill(cfg.land.reviewBranch, { key });
+    if (git('fetch', '-q', cfg.land.remote, `refs/heads/${branch}`).status !== 0)
+        throw new Error(`no ${branch} on ${cfg.land.remote}: is ${key} proposed?`);
+    const head = git('rev-parse', 'FETCH_HEAD').stdout.trim();
+    ensureExcluded(cfg.root, [...excluded(cfg), '/.claude/review/']);
+    const dir = resolve(cfg.root, '.claude/review', key);
+    if (existsSync(join(dir, '.git'))) {
+        const wt = gitIn(dir);
+        if (wt('status', '--porcelain', '--untracked-files=no').stdout.trim())
+            throw new Error(`${dir} has local changes: commit them on the job's lane, or discard them (git -C ${dir} checkout -- .)`);
+        wt('checkout', '-q', '--detach', head);
+    }
+    else {
+        mkdirSync(resolve(cfg.root, '.claude/review'), { recursive: true });
+        const add = git('worktree', 'add', '-q', '--detach', dir, head);
+        if (add.status !== 0)
+            throw new Error(`no worktree at ${dir}: ${add.stderr}`);
+        try {
+            linkOutside(cfg.root, dir);
+        }
+        catch { /* nothing linked outside */ }
+    }
+    if (cfg.lanes.setup) {
+        const r = spawnSync('sh', ['-c', cfg.lanes.setup], { cwd: dir, encoding: 'utf8' });
+        if (r.status !== 0)
+            throw new Error(`${cfg.lanes.setup} failed in ${dir}:\n${`${r.stdout}${r.stderr}`.trim().split('\n').slice(-10).join('\n')}`);
+    }
+    return dir;
+}

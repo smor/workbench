@@ -10,7 +10,9 @@
  *   wb commit <key> [--title T] [--body B] [--trailer 'K: v']… [--staged] [--onto B] [--no-rebase] [--dry] [--retest]
  *   wb land [--branches 'lane-*'] [--untested]
  *   wb line …                        the queue of jobs (line.ts: wb line help)
- *   wb tree                          the git tree of this checkout's sources now (a check writes it in check.json)
+ *   wb review <key>                             a job's PR checked out in .claude/review/<key> (land.via review)
+  wb tree                          the git tree of this checkout's sources now (a check writes it in check.json)
+ *   wb review <key>                  a job's PR (land.via review) checked out in .claude/review/<key>, set up: its path
  *   wb nightly [--ref main] [--forks n] [--no-notify]   the full suite in its own worktree, reported, red notified
  *   wb sentinels [--offline] [--pull] [--hook] | done <id>   work waiting on another repo
  *   wb status [--offline] [--hook] [--strict]   every repo in the manifest: dirty, unpushed, behind, pin drift
@@ -257,6 +259,16 @@ ${r.message ?? r.error ?? ''}`);
         case 'tree':
             console.log(L.worktreeTree(cwd));
             return 0;
+        case 'review': {
+            const { checkout } = await import("./review.js");
+            const { pos } = parse(args);
+            if (!pos[0]) {
+                console.error('wb review <key>: the job whose PR to check out');
+                return 2;
+            }
+            console.log(checkout(mainOf(cfg.root) === cfg.root ? cfg : loadConfig(mainOf(cfg.root)), pos[0]));
+            return 0;
+        }
         case 'line':
             return line(mainOf(cfg.root) === cfg.root ? cfg : loadConfig(mainOf(cfg.root)), args);
         default:

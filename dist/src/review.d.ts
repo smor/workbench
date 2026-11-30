@@ -129,4 +129,9 @@ export declare function poll(cfg: Cfg, o?: {
     log?: (s: string) => void;
     retest?: (dir: string, onto: string) => TestRun;
 }): PollResult[];
+/**
+ * `wb review <key>`: a job's PR checked out in its own worktree (`.claude/review/<key>`, kept out of git), set up
+ * (`lanes.setup`), for the owner to try it before merging. Returns its path.
+ */
+export declare function checkout(cfg: Cfg, key: string): string;
 export {};
