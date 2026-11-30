@@ -118,10 +118,20 @@ export type Config = {
     prompt?: string;
   };
   agents: Agents;
+  nightly: {
+    /** where the suite's reports go, relative to the main checkout */
+    reports: string;
+    /** the full worktree the suite runs in, relative to the main checkout */
+    worktree: string;
+  };
+  /** waiting files (sentinels.ts), relative to the repo */
+  sentinels: string[];
 };
 
 type Raw = Partial<Pick<Config, 'name' | 'main' | 'clean' | 'night' | 'gate'>> & {
   line?: Partial<Config['line']>;
+  nightly?: Partial<Config['nightly']>;
+  sentinels?: string | string[];
   agents?: { builder?: Record<string, string>; reviewer?: Partial<Agents['reviewer']>; secondLook?: Partial<Agents['secondLook']> };
   governor?: Partial<Config['governor']>;
   notify?: Partial<Config['notify']>;
@@ -176,6 +186,7 @@ const OBJECTS: Record<string, Record<string, Kind>> = {
   land: { scratch: 'string' },
   line: { queue: 'string', check: 'string', private: 'strings', keep: 'keeps', onTake: 'string', onLanded: 'string', prompt: 'string' },
   agents: { builder: 'models', reviewer: 'object', secondLook: 'object' },
+  nightly: { reports: 'string', worktree: 'string' },
 };
 const isKind = (v: unknown, k: Kind): boolean => {
   switch (k) {
@@ -207,6 +218,7 @@ export function problems(raw: unknown): string[] {
       else if (!isKind(v, kind)) out.push(`${name}.${k}: ${{ strings: 'a list of strings', keeps: 'a list of {from, to}', models: 'job kind → model name', object: 'an object', number: 'a number', string: 'a string' }[kind]}`);
     }
   }
+  if (r.sentinels !== undefined && typeof r.sentinels !== 'string' && !isKind(r.sentinels, 'strings')) out.push('sentinels: a path, or a list of paths');
   const sub = (r.commit as { subject?: unknown } | undefined)?.subject;
   if (typeof sub === 'string' && !sub.includes('{key}')) out.push('commit.subject: must hold {key}');
   for (const re of ((r.line as { private?: unknown } | undefined)?.private as string[] | undefined) ?? []) { try { new RegExp(re); } catch { out.push(`line.private: "${re}" is not a regexp`); } }
@@ -303,5 +315,7 @@ export function loadConfig(cwd = process.cwd()): Config {
       reviewer: { model: raw.agents?.reviewer?.model ?? 'opus', context: 'fresh' },
       secondLook: { model: raw.agents?.secondLook?.model ?? 'sonnet' },
     },
+    nightly: { reports: raw.nightly?.reports ?? '.cache/workbench/nightly', worktree: raw.nightly?.worktree ?? '.claude/nightly' },
+    sentinels: typeof raw.sentinels === 'string' ? [raw.sentinels] : raw.sentinels ?? [],
   };
 }

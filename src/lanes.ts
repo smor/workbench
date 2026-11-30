@@ -26,7 +26,7 @@ export function mainOf(dir: string): string {
 }
 
 /** what workbench keeps out of commits in every repo it works in */
-export const excluded = (cfg: Pick<Config, 'lanes' | 'land'>) => [`/${cfg.lanes.dir.replace(/^\/|\/$/g, '')}/`, `/${cfg.land.scratch.replace(/^\/|\/$/g, '')}/`, '/.cache/workbench/', '/.cache/lane.json'];
+export const excluded = (cfg: Pick<Config, 'lanes' | 'land'> & Partial<Pick<Config, 'nightly'>>) => [cfg.lanes.dir, cfg.land.scratch, ...(cfg.nightly ? [cfg.nightly.worktree] : []), '.cache/workbench'].map((d) => `/${d.replace(/^\/|\/$/g, '')}/`).concat('/.cache/lane.json');
 
 /** create lane n (idempotent): a worktree on its branch at main, sparse if asked, marked, linked, set up */
 export function createLane(cfg: Lanes, n: number, log: (s: string) => void = console.log): string {

@@ -9,3 +9,7 @@ export * from "./lanes.js";
 export * from "./commit.js";
 export * from "./land.js";
 export * as line from "./line.js";
+export * from "./notify.js";
+export * from "./forge.js";
+export * as nightly from "./nightly.js";
+export * as sentinels from "./sentinels.js";

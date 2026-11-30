@@ -116,6 +116,14 @@ export type Config = {
         prompt?: string;
     };
     agents: Agents;
+    nightly: {
+        /** where the suite's reports go, relative to the main checkout */
+        reports: string;
+        /** the full worktree the suite runs in, relative to the main checkout */
+        worktree: string;
+    };
+    /** waiting files (sentinels.ts), relative to the repo */
+    sentinels: string[];
 };
 /** an environment variable by its workbench name, then its 507 name (read during the move from 507) */
 export declare function env(name: string, legacy?: string): string | undefined;

@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, it } from 'node:test';
+import { nightly } from '../src/nightly.ts';
+import { notifier } from '../src/notify.ts';
+import { repo } from './helpers.ts';
+
+// a suite that writes a vitest-style JSON report: one file green, one red when docs/a.md says "red"
+const SUITE = `node -e 'const fs=require("fs");const red=fs.readFileSync("docs/a.md","utf8").includes("red");const t=Date.now();fs.writeFileSync(process.argv[1],JSON.stringify({testResults:[{name:process.cwd()+"/test/a.test.ts",status:"passed",startTime:t,endTime:t+2000,assertionResults:[{fullName:"a works",status:"passed"}]},{name:process.cwd()+"/test/b.test.ts",status:red?"failed":"passed",startTime:t,endTime:t+5000,assertionResults:[{fullName:"b works",status:red?"failed":"passed"}]}]}));console.log("forks", process.env.WB_FORKS);process.exit(red?1:0)' {report}`;
+
+describe('wb nightly', () => {
+  it('green: the suite runs in its own worktree on main\'s tip, reported, nothing sent', async () => {
+    const { root, cfg } = repo({ gate: { suite: SUITE } });
+    const sent: string[] = [];
+    const code = await nightly(cfg(), { forks: 3, log: () => {}, send: async (t) => { sent.push(t); } });
+    assert.equal(code, 0);
+    const md = readFileSync(join(root, '.cache/workbench/nightly/latest.md'), 'utf8');
+    assert.match(md, /^# Nightly green: main [0-9a-f]{7}\n\n.* · 2 test files · 3 forks · /);
+    assert.match(md, /## Slowest files\n\n- 5 s test\/b\.test\.ts\n- 2 s test\/a\.test\.ts/);
+    assert.deepEqual(sent, []);
+    assert.ok(existsSync(join(root, '.claude/nightly/.git')));
+    const h = JSON.parse(readFileSync(join(root, '.cache/workbench/nightly/history.jsonl'), 'utf8').trim()) as { green: boolean; files: number };
+    assert.deepEqual([h.green, h.files], [true, 2]);
+  });
+  it('red: the red tests listed, the owner told; the worktree is reset to the new tip the next night', async () => {
+    const { root, git, put, cfg } = repo({ gate: { suite: SUITE }, name: 'x' });
+    await nightly(cfg(), { log: () => {}, send: async () => {} });
+    put('docs/a.md', 'red\n'); git('commit', '-qam', 'break it');
+    const sent: string[] = [];
+    assert.equal(await nightly(cfg(), { log: () => {}, send: async (t, b) => { sent.push(`${t} | ${b}`); } }), 1);
+    assert.match(readFileSync(join(root, '.cache/workbench/nightly/latest.md'), 'utf8'), /## Red\n\n- test\/b\.test\.ts > b works\n/);
+    assert.match(sent[0]!, /^x nightly RED on [0-9a-f]{7} \| 1 file\(s\): test\/b\.test\.ts$/);
+  });
+  it('a run that fails before the suite is red too, reported and told', async () => {
+    const { root, cfg } = repo({ gate: { suite: SUITE } });
+    const sent: string[] = [];
+    assert.equal(await nightly(cfg(), { ref: 'no-such-ref', log: () => {}, send: async (t) => { sent.push(t); } }), 1);
+    assert.match(readFileSync(join(root, '.cache/workbench/nightly/latest.md'), 'utf8'), /^# Nightly RED: no-such-ref \(the run itself failed\)/);
+    assert.match(sent[0]!, /RED on no-such-ref: the run failed/);
+    const { cfg: c2 } = repo();
+    assert.equal(await nightly(c2(), { log: () => {}, send: async () => {} }), 1); // no gate.suite
+  });
+  it('a suite without a JSON report: the end of its log in latest.md', async () => {
+    const { root, cfg } = repo({ gate: { suite: 'echo boom; exit 2' } });
+    assert.equal(await nightly(cfg(), { log: () => {}, send: async () => {} }), 2);
+    assert.match(readFileSync(join(root, '.cache/workbench/nightly/latest.md'), 'utf8'), /## The end of the log\n\n```\nboom\n```/);
+  });
+});
+
+describe('notify', () => {
+  it('posts to the ntfy topic when one is set; nothing otherwise', async () => {
+    const calls: [string, RequestInit][] = [];
+    const post = (async (u: string, i: RequestInit) => { calls.push([u, i]); return new Response(); }) as unknown as typeof fetch;
+    await notifier({ notify: { ntfy: 'https://ntfy.example/t' } }, { platform: 'linux', post })('507 nightly RED', '2 files');
+    assert.deepEqual(calls.map(([u, i]) => [u, i.method, (i.headers as Record<string, string>).Title, i.body]), [['https://ntfy.example/t', 'POST', '507 nightly RED', '2 files']]);
+    await notifier({ notify: {} }, { platform: 'linux', post })('x', 'y');
+    assert.equal(calls.length, 1);
+  });
+});
