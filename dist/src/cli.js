@@ -218,6 +218,8 @@ ${r.message ?? r.error ?? ''}`);
         case 'land': {
             const { flags } = parse(args, ['branches']);
             const r = landOnce(cfg, { ...(typeof flags.branches === 'string' ? { pattern: flags.branches } : {}), untested: !!flags.untested });
+            if (r.pull)
+                console.log(`landing PR #${r.pull.number}: ${r.pull.url}`);
             if (!r.landed.length)
                 console.log(`nothing landed${r.waiting.length ? `:\n${r.waiting.map((w) => `  ${w.branch || '-'}: ${w.why}`).join('\n')}` : ''}`);
             return r.conflicts.length || r.failed.length ? 1 : 0;

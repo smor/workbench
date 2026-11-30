@@ -52,7 +52,7 @@ export type CheckOptions = {
     file: string;
     online?: boolean;
     pull?: boolean;
-    forge?: Forge;
+    forge?: Pick<Forge, 'issueStates'>;
     log?: (s: string) => void;
 };
 export declare function check(o: CheckOptions): {

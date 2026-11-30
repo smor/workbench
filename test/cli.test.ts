@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { parse } from '../src/cli.ts';
@@ -37,7 +37,7 @@ describe('wb: one job end to end', () => {
     const { repo } = await import('./helpers.ts');
     const { root, git } = repo({ gate: { affected: 'echo "wb-summary: all fine"' } });
     const lane = wb(root, 'lane', '1').stdout.trim();
-    assert.equal(lane, join(root, '.claude/lanes/1'));
+    assert.equal(realpathSync(lane), realpathSync(join(root, '.claude/lanes/1'))); // macOS: /var is /private/var
     writeFileSync(join(lane, 'docs/a.md'), 'one\ntwo\n');
     const c = wb(lane, 'commit', '7', '--title', 'Second line', '--trailer', 'Task: smor/x#7', '--trailer', 'Model: opus');
     assert.equal(c.status, 0, c.stderr);

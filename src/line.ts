@@ -27,6 +27,7 @@ import { commitJob } from './commit.ts';
 import type { Agents, Config } from './config.ts';
 import { ensureExcluded, fill, gitIn, lines, sh } from './git.ts';
 import { landOnce, type Waiting } from './land.ts';
+import type { Forge } from './forge.ts';
 import { excluded, laneBranch, lanePath, prepareLane } from './lanes.ts';
 
 export type Stage = 'queued' | 'building' | 'reviewing' | 'fixing' | 'committed' | 'landed' | 'parked' | 'skipped' | 'failed';
@@ -309,15 +310,15 @@ export function waitWhy(cfg: Pick<Config, 'lanes'>, lane: number, waiting: Waiti
 }
 
 /** land what the lanes committed; mark those jobs landed and keep their `line.keep` files */
-export function landLanes(cfg: LineCfg, l: Line, log: (s: string) => void = console.log, waiting?: Waiting[]): Job[] {
-  const r = landOnce(cfg, { skip: unlandable(cfg, l), log });
+export function landLanes(cfg: LineCfg, l: Line, log: (s: string) => void = console.log, waiting?: Waiting[], forge?: Forge): Job[] {
+  const r = landOnce(cfg, { skip: unlandable(cfg, l), log, ...(forge ? { forge } : {}) });
   waiting?.push(...r.waiting);
   const git = gitIn(cfg.root);
   const done: Job[] = [];
   const trailers = [cfg.commit.trailer, ...cfg.commit.accept];
   for (const x of r.landed) {
     const body = git('log', '-1', '--format=%B', x.sha).stdout;
-    const key = trailers.map((t) => new RegExp(`^${t}: (\\S+)$`, 'm').exec(body)?.[1]).find(Boolean);
+    const key = x.key ?? trailers.map((t) => new RegExp(`^${t}: (\\S+)$`, 'm').exec(body)?.[1]).find(Boolean);
     const j = key ? l.jobs.find((jj) => jj.key === key && jj.stage !== 'landed') : undefined;
     if (!j) continue;
     if (j.lane !== undefined) for (const k of cfg.line.keep) {
@@ -364,7 +365,7 @@ export function factsOf(cfg: LineCfg, j: Job): JobFacts {
  * Each active job's next step. Code does the commit (`wb commit` in the lane, with the job's body) and the landing;
  * the stages are written under the queue's lock, the slow parts (the facts, the commit's gates) run outside it.
  */
-export async function next(cfg: LineCfg, o: { log?: (s: string) => void; facts?: (j: Job) => JobFacts } = {}): Promise<{ steps: NextStep[]; landed: Job[] }> {
+export async function next(cfg: LineCfg, o: { log?: (s: string) => void; facts?: (j: Job) => JobFacts; forge?: Forge } = {}): Promise<{ steps: NextStep[]; landed: Job[] }> {
   const log = o.log ?? (() => {});
   const snapshot = loadLine(cfg);
   const steps: NextStep[] = [];
@@ -386,7 +387,7 @@ export async function next(cfg: LineCfg, o: { log?: (s: string) => void; facts?:
     for (const [key, st] of stages) { const j = l.jobs.find((x) => x.key === key && x.lane !== undefined); if (j && j.stage !== st.stage) setStage(j, st.stage, st.note); }
     if (steps.some((s) => s.action === 'land')) {
       const waiting: Waiting[] = [];
-      landed = landLanes(cfg, l, log, waiting);
+      landed = landLanes(cfg, l, log, waiting, o.forge);
       for (const s of steps) if (s.action === 'land') {
         const d = landed.find((j) => j.key === s.key);
         if (d) { s.stage = 'landed'; s.why = `landed ${d.commit}`; continue; }

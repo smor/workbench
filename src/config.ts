@@ -100,6 +100,15 @@ export type Config = {
   land: {
     /** where landings make their scratch worktrees, relative to the repo */
     scratch: string;
+    /** how a landing reaches main: `main` moves the main checkout (pushed by hand), `pr` opens a landing PR and never
+     * moves main until the host merged it (for a main that takes nothing without a PR) */
+    via: 'main' | 'pr';
+    /** the remote the landing PR goes to */
+    remote: string;
+    /** the landing PR's branch: `{stamp}` filled */
+    branch: string;
+    /** how the host merges the landing PR: `rebase` keeps the tested trees and a linear history */
+    merge: 'rebase' | 'merge' | 'squash';
   };
   line: {
     /** the queue, relative to the main checkout (its lock sits beside it) */
@@ -183,7 +192,7 @@ const OBJECTS: Record<string, Record<string, Kind>> = {
   lanes: { dir: 'string', branch: 'string', max: 'number', sparseExclude: 'strings', setup: 'string', cleanPaths: 'strings', resetPaths: 'strings' },
   gate: { check: 'string', typecheck: 'string', affected: 'string', suite: 'string' },
   commit: { trailer: 'string', accept: 'strings', subject: 'string', exclude: 'strings' },
-  land: { scratch: 'string' },
+  land: { scratch: 'string', via: 'string', remote: 'string', branch: 'string', merge: 'string' },
   line: { queue: 'string', check: 'string', private: 'strings', keep: 'keeps', onTake: 'string', onLanded: 'string', prompt: 'string' },
   agents: { builder: 'models', reviewer: 'object', secondLook: 'object' },
   nightly: { reports: 'string', worktree: 'string' },
@@ -224,6 +233,10 @@ export function problems(raw: unknown): string[] {
   for (const re of ((r.line as { private?: unknown } | undefined)?.private as string[] | undefined) ?? []) { try { new RegExp(re); } catch { out.push(`line.private: "${re}" is not a regexp`); } }
   const br = (r.lanes as { branch?: unknown } | undefined)?.branch;
   if (typeof br === 'string' && !br.includes('{n}')) out.push('lanes.branch: must hold {n}');
+  const ld = r.land as { via?: unknown; merge?: unknown; branch?: unknown } | undefined;
+  if (ld?.via !== undefined && !['main', 'pr'].includes(ld.via as string)) out.push('land.via: main or pr');
+  if (ld?.merge !== undefined && !['rebase', 'merge', 'squash'].includes(ld.merge as string)) out.push('land.merge: rebase, merge or squash');
+  if (typeof ld?.branch === 'string' && !ld.branch.includes('{stamp}')) out.push('land.branch: must hold {stamp}');
   if (r.clean !== undefined) {
     if (!Array.isArray(r.clean)) out.push('clean: a list of rules');
     else r.clean.forEach((c: unknown, i) => {
@@ -300,7 +313,7 @@ export function loadConfig(cwd = process.cwd()): Config {
       subject: raw.commit?.subject ?? '{key} {title}',
       exclude: raw.commit?.exclude ?? [],
     },
-    land: { scratch: raw.land?.scratch ?? '.claude/land' },
+    land: { scratch: raw.land?.scratch ?? '.claude/land', via: raw.land?.via ?? 'main', remote: raw.land?.remote ?? 'origin', branch: raw.land?.branch ?? 'land/{stamp}', merge: raw.land?.merge ?? 'rebase' },
     line: {
       queue: raw.line?.queue ?? '.cache/workbench/queue.json',
       check: raw.line?.check ?? '.cache/workbench/jobs/{key}/check.json',
