@@ -14,7 +14,7 @@
  *
  * Ported from 507's nightly.ts.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { ensureExcluded, fill, gitIn, gitOrThrow, sh } from "./git.js";
@@ -84,7 +84,13 @@ export function suiteOf(raw) {
     return undefined;
 }
 export function summarise(j, wt) {
-    const rel = (f) => relative(wt, f);
+    // a runner reports real paths: /private/var/… on macOS when the worktree was named through /var/…
+    let real = wt;
+    try {
+        real = realpathSync(wt);
+    }
+    catch { /* gone: the names as given */ }
+    const rel = (f) => relative(f.startsWith(`${real}/`) ? real : wt, f);
     const redFiles = j.testResults.filter((t) => t.status === 'failed').map((t) => rel(t.name)).sort();
     const redTests = j.testResults.flatMap((t) => t.assertionResults.filter((a) => a.status === 'failed').map((a) => `${rel(t.name)} > ${a.fullName}`));
     const slowest = j.testResults.map((t) => ({ file: rel(t.name), s: Math.round((t.endTime - t.startTime) / 1000) })).sort((a, b) => b.s - a.s).slice(0, 10);
