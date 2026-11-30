@@ -100,7 +100,13 @@ export type Config = {
         scratch: string;
         /** how a landing reaches main: `main` moves the main checkout (pushed by hand), `pr` opens a landing PR and never
          * moves main until the host merged it (for a main that takes nothing without a PR) */
-        via: 'main' | 'pr';
+        via: 'main' | 'pr' | 'review';
+        /** land.via "review": each job's own PR branch (`{key}` filled); the owner reviews and merges it */
+        reviewBranch: string;
+        /** land.via "review": the side branch the contact sheets are pushed to (never main), shown in the PR */
+        assets: string;
+        /** land.via "review": the login whose comments are the review (default: the PR's author, the owner's own gh) */
+        owner?: string;
         /** the remote the landing PR goes to */
         remote: string;
         /** the landing PR's branch: `{stamp}` filled */
@@ -117,6 +123,8 @@ export type Config = {
         private: string[];
         /** files kept from the lane when its job lands */
         keep: Keep[];
+        /** land.via "review": pictures in the lane shown in the job's PR (`{key}` filled): the contact sheet… */
+        pictures: string[];
         /** run in the lane after a job is taken (`{key}` filled): pictures of the start, a brief… */
         onTake?: string;
         /** run in the main checkout after jobs land (`{keys}`: the keys, space-separated) */

@@ -10,7 +10,9 @@
  *   wb commit <key> [--title T] [--body B] [--trailer 'K: v']… [--staged] [--onto B] [--no-rebase] [--dry] [--retest]
  *   wb land [--branches 'lane-*'] [--untested]
  *   wb line …                        the queue of jobs (line.ts: wb line help)
- *   wb tree                          the git tree of this checkout's sources now (a check writes it in check.json)
+ *   wb review <key>                             a job's PR checked out in .claude/review/<key> (land.via review)
+  wb tree                          the git tree of this checkout's sources now (a check writes it in check.json)
+ *   wb review <key>                  a job's PR (land.via review) checked out in .claude/review/<key>, set up: its path
  *   wb nightly [--ref main] [--forks n] [--no-notify]   the full suite in its own worktree, reported, red notified
  *   wb sentinels [--offline] [--pull] [--hook] | done <id>   work waiting on another repo
  *   wb status [--offline] [--hook] [--strict]   every repo in the manifest: dirty, unpushed, behind, pin drift
@@ -202,6 +204,13 @@ ${r.message ?? r.error ?? ''}`); return r.ok ? 0 : 1; }
     case 'tree':
       console.log(L.worktreeTree(cwd));
       return 0;
+    case 'review': {
+      const { checkout } = await import('./review.ts');
+      const { pos } = parse(args);
+      if (!pos[0]) { console.error('wb review <key>: the job whose PR to check out'); return 2; }
+      console.log(checkout(mainOf(cfg.root) === cfg.root ? cfg : loadConfig(mainOf(cfg.root)), pos[0]));
+      return 0;
+    }
     case 'line':
       return line(mainOf(cfg.root) === cfg.root ? cfg : loadConfig(mainOf(cfg.root)), args);
     default:
@@ -217,7 +226,9 @@ async function line(cfg: Config, args: string[]): Promise<number> {
   const str = (k: string) => (typeof flags[k] === 'string' ? flags[k] : undefined);
   if (sub === 'help') { console.log(LINE_USAGE); return 0; }
   if (sub === 'next') {
-    const { steps } = await L.next(cfg, { log: (s) => console.error(s) });
+    const { steps, reviews } = await L.next(cfg, { log: (s) => console.error(s) });
+    // the owner's side of each job PR first (merged, closed, remarks, rebased, waiting), then each lane's step
+    for (const r of reviews) console.log(JSON.stringify({ review: r.key, pull: r.pull, state: r.state, ...('why' in r ? { why: r.why } : {}), ...('brief' in r ? { brief: r.brief } : {}), ...('sha' in r ? { sha: r.sha } : {}) }));
     for (const s of steps) console.log(JSON.stringify(cfg.line.prompt && s.agent?.role === 'builder' ? { ...s, prompt: cfg.line.prompt } : s));
     return 0;
   }

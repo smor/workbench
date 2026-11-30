@@ -23,6 +23,7 @@ Design: [smor/workbench: design](https://claude.ai/artifact/LsnYwuNGAVcA9ReNjSgt
 | `affected` (tests a change can reach) | PR 6 |
 | `status`: every repo's dirty trees, unpushed commits and pin drift | here (PR 7) |
 | landing through a PR, for a main that takes nothing without one | here (PR 8) |
+| one PR per job, reviewed and merged by the owner (`land.via: "review"`) | here (v0.2.0) |
 
 ## Use it in a repo
 
@@ -69,6 +70,7 @@ wb lane <n> [--reset|--remove]              a reused worktree for jobs, on lane-
 wb commit <key> [--title T] [--body B] [--trailer 'K: v']… [--staged] [--onto B] [--no-rebase] [--dry] [--retest]
 wb land [--branches 'lane-*'] [--untested]   on main, or through one landing PR (land.via pr)
 wb line [ls|add|take|built|review|next|park|answer|move|skip|stage|pause|resume|lanes|land] …
+wb review <key>                             a job's PR (land.via review) checked out in .claude/review/<key>, set up
 wb tree                                     the git tree of this checkout's sources now
 wb nightly [--ref main] [--forks n] [--no-notify]
 wb sentinels [--offline] [--pull] [--hook] | wb sentinels done <id>
@@ -126,6 +128,28 @@ local main that the remote lacks stop the round: they too go through a PR.
 ```json
 "land": { "via": "pr", "remote": "origin", "branch": "land/{stamp}", "merge": "rebase" }
 ```
+
+### One PR per job, reviewed by the owner
+
+With `"land": { "via": "review" }`, nothing merges by itself. A job that passed its gates and its review is
+*proposed*: picked onto the remote's main (retested if main moved since its tests), pushed to its own branch
+(`land.reviewBranch`, `model/{key}`), and opened as its own PR. The PR body carries the job, the review, its commits
+and its pictures (`line.pictures`, lane paths with `{key}`, pushed to the `land.assets` side branch, `review-assets`,
+which never reaches main). The job's stage becomes `proposed` and its lane is freed.
+
+Each `wb line next` then reads every open job PR first (`.cache/workbench/reviews/`):
+
+| On the PR | The line |
+| --- | --- |
+| merged by the owner | the main checkout fast-forwards; the job is `landed`, `onLanded` runs |
+| closed without merging | the job is `skipped` |
+| the owner's review, line comments or comments since the last push | the job is queued again at the top, their words in its note, its work on `parked/<key>` so the next take starts from the PR; the fix is pushed to the same PR, which says what changed |
+| the remote's main moved | rebased and retested, pushed again; a conflict or a red retest sends it back like a review |
+| nothing new | it waits for the owner |
+
+Only the owner's words count (`land.owner`, by default the PR's author: the owner's own `gh`); workbench's own
+comments carry a marker and are never read back. A job whose PR would change a shared file (one no job owns, by
+`line.private`) that another open job PR changes waits until that one is merged or closed.
 
 A required check on these PRs can read the trailers: every commit with a `Workbench-Job` (or `Speedrun-Model`) trailer
 carries `Tested-Affected: pass …` and `Tested-Tree`. It should not compare `Tested-Tree` with the commit's own tree:

@@ -29,9 +29,10 @@ import { ensureExcluded, fill, gitIn, lines, sh } from './git.ts';
 import { landOnce, type Waiting } from './land.ts';
 import type { Forge } from './forge.ts';
 import { excluded, laneBranch, lanePath, prepareLane } from './lanes.ts';
+import { poll, propose, type PollResult } from './review.ts';
 
-export type Stage = 'queued' | 'building' | 'reviewing' | 'fixing' | 'committed' | 'landed' | 'parked' | 'skipped' | 'failed';
-export const STAGES: Stage[] = ['queued', 'building', 'reviewing', 'fixing', 'committed', 'landed', 'parked', 'skipped', 'failed'];
+export type Stage = 'queued' | 'building' | 'reviewing' | 'fixing' | 'committed' | 'proposed' | 'landed' | 'parked' | 'skipped' | 'failed';
+export const STAGES: Stage[] = ['queued', 'building', 'reviewing', 'fixing', 'committed', 'proposed', 'landed', 'parked', 'skipped', 'failed'];
 
 /** a review: pass, or blocking findings; `visual`: a finding only a picture shows (the gates can't re-check it) */
 export type Review = { verdict: 'pass' | 'blocking'; at: string; visual?: boolean; note?: string };
@@ -51,6 +52,8 @@ export type Job = {
   /** when the builder last reported it done: until then a green check isn't sent to review */
   built?: string;
   commit?: string;
+  /** land.via "review": its PR, open while the owner reviews it */
+  pull?: { number: number; url: string };
   /** set by older queues (507's `checking`, `verdict`, `notesOnly`): kept as they are */
   [more: string]: unknown;
 };
@@ -311,6 +314,7 @@ export function waitWhy(cfg: Pick<Config, 'lanes'>, lane: number, waiting: Waiti
 
 /** land what the lanes committed; mark those jobs landed and keep their `line.keep` files */
 export function landLanes(cfg: LineCfg, l: Line, log: (s: string) => void = console.log, waiting?: Waiting[], forge?: Forge): Job[] {
+  if (cfg.land.via === 'review') { proposeLanes(cfg, l, log, waiting, forge); return []; }
   const r = landOnce(cfg, { skip: unlandable(cfg, l), log, ...(forge ? { forge } : {}) });
   waiting?.push(...r.waiting);
   const git = gitIn(cfg.root);
@@ -332,6 +336,61 @@ export function landLanes(cfg: LineCfg, l: Line, log: (s: string) => void = cons
   for (const c of r.conflicts) log(`not landed (in the lane: git rebase ${cfg.main}, resolve, then wb commit <key> --retest): ${c}`);
   for (const c of r.failed) log(`not landed (its gates fail on today's ${cfg.main}: fix it in the lane (git commit --amend), then wb commit <key> --retest): ${c}`);
   return done;
+}
+
+/** the line.keep files of a job, from its lane into the main checkout */
+function keepFiles(cfg: LineCfg, j: Job): void {
+  if (j.lane === undefined) return;
+  for (const k of cfg.line.keep) {
+    const from = resolve(lanePath(cfg, j.lane), fill(k.from, { key: j.key })), to = resolve(cfg.root, fill(k.to, { key: j.key }));
+    if (!existsSync(from)) continue;
+    mkdirSync(dirname(to), { recursive: true });
+    copyFileSync(from, to);
+  }
+}
+
+/** the PR body of a job: what it is, the owner's answer, the review */
+export const pullBody = (j: Job) => commitBody(j);
+
+/**
+ * land.via "review": each committed job is proposed as its own PR (review.ts) and its lane freed; the owner reviews and
+ * merges it. Its keep files are kept now (the lane goes to the next job).
+ */
+export function proposeLanes(cfg: LineCfg, l: Line, log: (s: string) => void = console.log, waiting?: Waiting[], forge?: Forge): Job[] {
+  const out: Job[] = [];
+  for (const j of l.jobs.filter((x) => x.lane !== undefined && x.stage === 'committed')) {
+    const r = propose(cfg, {
+      key: j.key, title: j.title ? `${j.key} ${j.title}` : `${j.kind} ${j.key}`, body: pullBody(j), from: laneBranch(cfg, j.lane!),
+      pictures: cfg.line.pictures.map((p) => resolve(lanePath(cfg, j.lane!), fill(p, { key: j.key }))),
+    }, { log, ...(forge ? { forge } : {}) });
+    if (!r.ok) { waiting?.push({ branch: laneBranch(cfg, j.lane!), why: r.why }); continue; }
+    keepFiles(cfg, j);
+    j.pull = r.pull;
+    setStage(j, 'proposed', `${r.updated ? 'updated' : 'opened'} PR #${r.pull.number}`);
+    delete j.lane;
+    out.push(j);
+  }
+  return out;
+}
+
+/** what the owner did on the open job PRs, applied to the queue: landed, dropped, or back to the line with a brief */
+export function applyReviews(l: Line, results: PollResult[]): Job[] {
+  const landed: Job[] = [];
+  for (const r of results) {
+    const j = [...l.jobs].reverse().find((x) => x.key === r.key && x.stage === 'proposed');
+    if (!j) continue;
+    if (r.state === 'merged') { j.commit = r.sha; setStage(j, 'landed', `PR #${r.pull} merged`); delete j.pull; landed.push(j); }
+    else if (r.state === 'closed') { setStage(j, 'skipped', `PR #${r.pull} closed without merging`); delete j.pull; }
+    else if (r.state === 'feedback' || r.state === 'broken') {
+      const brief = r.state === 'feedback' ? `The owner's review of PR #${r.pull} (fix it; the fix goes to the same PR):\n${r.brief}` : `PR #${r.pull} no longer goes on main: ${r.why}`;
+      j.note = `${j.note ? `${j.note}\n\n` : ''}${brief}`;
+      delete j.review;
+      setStage(j, 'queued', r.state === 'feedback' ? `review on PR #${r.pull}` : `PR #${r.pull} broken by main`);
+      l.jobs.splice(l.jobs.indexOf(j), 1);
+      l.jobs.unshift(j);
+    }
+  }
+  return landed;
 }
 
 // ---- line next
@@ -365,8 +424,12 @@ export function factsOf(cfg: LineCfg, j: Job): JobFacts {
  * Each active job's next step. Code does the commit (`wb commit` in the lane, with the job's body) and the landing;
  * the stages are written under the queue's lock, the slow parts (the facts, the commit's gates) run outside it.
  */
-export async function next(cfg: LineCfg, o: { log?: (s: string) => void; facts?: (j: Job) => JobFacts; forge?: Forge } = {}): Promise<{ steps: NextStep[]; landed: Job[] }> {
+export async function next(cfg: LineCfg, o: { log?: (s: string) => void; facts?: (j: Job) => JobFacts; forge?: Forge; retest?: (dir: string, onto: string) => import('./gate.ts').TestRun } = {}): Promise<{ steps: NextStep[]; landed: Job[]; reviews: PollResult[] }> {
   const log = o.log ?? (() => {});
+  // the owner's side first: merged PRs land, their words send jobs back (outside the lock: it reads the host)
+  const reviews = cfg.land.via === 'review' ? poll(cfg, { log, ...(o.forge ? { forge: o.forge } : {}), ...(o.retest ? { retest: o.retest } : {}) }) : [];
+  let fromReviews: Job[] = [];
+  if (reviews.length) await withLineLock(cfg, () => { const l = loadLine(cfg); fromReviews = applyReviews(l, reviews); saveLine(cfg, l); });
   const snapshot = loadLine(cfg);
   const steps: NextStep[] = [];
   const stages = new Map<string, { stage: Stage; note: string }>();
@@ -391,17 +454,20 @@ export async function next(cfg: LineCfg, o: { log?: (s: string) => void; facts?:
       for (const s of steps) if (s.action === 'land') {
         const d = landed.find((j) => j.key === s.key);
         if (d) { s.stage = 'landed'; s.why = `landed ${d.commit}`; continue; }
+        const pj = l.jobs.find((j) => j.key === s.key && j.stage === 'proposed');
+        if (pj?.pull) { s.stage = 'proposed'; s.action = 'wait'; s.why = `PR #${pj.pull.number} opened for your review · ${pj.pull.url}`; continue; }
         s.action = 'wait';
         s.why = waitWhy(cfg, s.lane, waiting);
       }
     }
     saveLine(cfg, l);
   });
+  landed = [...fromReviews, ...landed];
   if (landed.length && cfg.line.onLanded) {
     const r = sh(fill(cfg.line.onLanded, { keys: landed.map((j) => j.key).join(' ') }), cfg.root);
     if (r.status !== 0) log(`line.onLanded failed (the landing stands): ${r.output.trim().split('\n').slice(-5).join(' | ')}`);
   }
-  return { steps, landed };
+  return { steps, landed, reviews };
 }
 
 // ---- the summary
@@ -413,13 +479,14 @@ const mins = (j: Job) => {
 
 export function describe(cfg: Pick<Config, 'root' | 'lanes'>, l: Line): string {
   const by = (s: Stage) => l.jobs.filter((j) => j.stage === s);
-  const q = by('queued'), parked = by('parked'), landed = by('landed');
+  const q = by('queued'), parked = by('parked'), landed = by('landed'), proposed = by('proposed');
   const active = l.jobs.filter((j) => ACTIVE.includes(j.stage));
-  const out = [`line: ${landed.length} landed · ${active.length} in lanes · ${q.length} queued · ${parked.length} waiting for you${l.paused ? ' · PAUSED' : ''}`];
+  const out = [`line: ${landed.length} landed · ${proposed.length ? `${proposed.length} PR(s) for your review · ` : ''}${active.length} in lanes · ${q.length} queued · ${parked.length} waiting for you${l.paused ? ' · PAUSED' : ''}`];
   for (let n = 1; n <= l.lanes; n++) {
     const j = active.find((x) => x.lane === n);
     out.push(`  lane ${n}: ${j ? `${j.key} ${j.stage}${j.built ? ', built' : ''} (${mins(j)} min)${j.note ? ` — ${j.note}` : ''}` : 'free'}${existsSync(lanePath(cfg, n)) ? '' : ' (not created)'}`);
   }
+  for (const j of proposed) out.push(`  PR ${j.key}: #${j.pull?.number ?? '?'} ${j.pull?.url ?? ''}`);
   for (const j of parked) out.push(`  ? ${j.key}: ${j.question}${j.lane !== undefined ? ` (lane ${j.lane} kept)` : ''}`);
   if (q.length) out.push(`  next: ${q.slice(0, 12).map((j) => j.key).join(' ')}${q.length > 12 ? ` … +${q.length - 12}` : ''}`);
   for (const j of landed.slice(-5)) out.push(`  ✓ ${j.key} ${j.commit ?? ''} (${mins(j)} min)`);

@@ -53,6 +53,10 @@ function setup() {
       return { ok: true };
     },
     autoMerge: () => { host$.autoAsked++; return true; },
+    findPull: () => undefined,
+    updatePull: () => true,
+    comment: () => true,
+    feedback: () => [],
     close: (_r, n, branch, comment) => { const p = pulls[n - 1]!; p.state = 'closed'; p.comment = comment; og('push', '-q', 'origin', '--delete', branch); },
   };
   const remoteMain = () => run(bare)('rev-parse', 'main');

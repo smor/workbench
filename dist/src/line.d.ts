@@ -1,7 +1,8 @@
 import type { Agents, Config } from './config.ts';
 import { type Waiting } from './land.ts';
 import type { Forge } from './forge.ts';
-export type Stage = 'queued' | 'building' | 'reviewing' | 'fixing' | 'committed' | 'landed' | 'parked' | 'skipped' | 'failed';
+import { type PollResult } from './review.ts';
+export type Stage = 'queued' | 'building' | 'reviewing' | 'fixing' | 'committed' | 'proposed' | 'landed' | 'parked' | 'skipped' | 'failed';
 export declare const STAGES: Stage[];
 /** a review: pass, or blocking findings; `visual`: a finding only a picture shows (the gates can't re-check it) */
 export type Review = {
@@ -29,6 +30,11 @@ export type Job = {
     /** when the builder last reported it done: until then a green check isn't sent to review */
     built?: string;
     commit?: string;
+    /** land.via "review": its PR, open while the owner reviews it */
+    pull?: {
+        number: number;
+        url: string;
+    };
     /** set by older queues (507's `checking`, `verdict`, `notesOnly`): kept as they are */
     [more: string]: unknown;
 };
@@ -127,6 +133,15 @@ export declare const unlandable: (cfg: Pick<Config, "lanes">, l: Line) => string
 export declare function waitWhy(cfg: Pick<Config, 'lanes'>, lane: number, waiting: Waiting[]): string;
 /** land what the lanes committed; mark those jobs landed and keep their `line.keep` files */
 export declare function landLanes(cfg: LineCfg, l: Line, log?: (s: string) => void, waiting?: Waiting[], forge?: Forge): Job[];
+/** the PR body of a job: what it is, the owner's answer, the review */
+export declare const pullBody: (j: Job) => string;
+/**
+ * land.via "review": each committed job is proposed as its own PR (review.ts) and its lane freed; the owner reviews and
+ * merges it. Its keep files are kept now (the lane goes to the next job).
+ */
+export declare function proposeLanes(cfg: LineCfg, l: Line, log?: (s: string) => void, waiting?: Waiting[], forge?: Forge): Job[];
+/** what the owner did on the open job PRs, applied to the queue: landed, dropped, or back to the line with a brief */
+export declare function applyReviews(l: Line, results: PollResult[]): Job[];
 /** the tree a checkout's sources would commit as now (tracked and untracked, .gitignore respected), without staging */
 export declare function worktreeTree(dir: string): string;
 /** the facts of a job on its lane: its last check (and whether it is of the lane's sources as they are now) */
@@ -139,9 +154,11 @@ export declare function next(cfg: LineCfg, o?: {
     log?: (s: string) => void;
     facts?: (j: Job) => JobFacts;
     forge?: Forge;
+    retest?: (dir: string, onto: string) => import('./gate.ts').TestRun;
 }): Promise<{
     steps: NextStep[];
     landed: Job[];
+    reviews: PollResult[];
 }>;
 export declare function describe(cfg: Pick<Config, 'root' | 'lanes'>, l: Line): string;
 export {};
