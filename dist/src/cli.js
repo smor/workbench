@@ -274,7 +274,10 @@ async function line(cfg, args) {
         return 0;
     }
     if (sub === 'next') {
-        const { steps } = await L.next(cfg, { log: (s) => console.error(s) });
+        const { steps, reviews } = await L.next(cfg, { log: (s) => console.error(s) });
+        // the owner's side of each job PR first (merged, closed, remarks, rebased, waiting), then each lane's step
+        for (const r of reviews)
+            console.log(JSON.stringify({ review: r.key, pull: r.pull, state: r.state, ...('why' in r ? { why: r.why } : {}), ...('brief' in r ? { brief: r.brief } : {}), ...('sha' in r ? { sha: r.sha } : {}) }));
         for (const s of steps)
             console.log(JSON.stringify(cfg.line.prompt && s.agent?.role === 'builder' ? { ...s, prompt: cfg.line.prompt } : s));
         return 0;

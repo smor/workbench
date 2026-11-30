@@ -42,6 +42,11 @@ export function retestIn(cfg, dir, onto) {
 export function landOnce(cfg, o = {}) {
     if (cfg.land.via === 'pr')
         return landViaPull(cfg, o);
+    if (cfg.land.via === 'review') {
+        const why = 'land.via is "review": each job reaches main through its own PR, which the owner merges (wb line next proposes it)';
+        (o.log ?? console.log)(`land: ${why}`);
+        return { landed: [], conflicts: [], untested: [], failed: [], waiting: [{ branch: '', why }] };
+    }
     return pickAll(cfg, o).landing;
 }
 /** the commits of every ready branch, picked (and retested when needed) onto main, or onto `onto` (a landing PR's base) */

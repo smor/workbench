@@ -102,7 +102,13 @@ export type Config = {
     scratch: string;
     /** how a landing reaches main: `main` moves the main checkout (pushed by hand), `pr` opens a landing PR and never
      * moves main until the host merged it (for a main that takes nothing without a PR) */
-    via: 'main' | 'pr';
+    via: 'main' | 'pr' | 'review';
+    /** land.via "review": each job's own PR branch (`{key}` filled); the owner reviews and merges it */
+    reviewBranch: string;
+    /** land.via "review": the side branch the contact sheets are pushed to (never main), shown in the PR */
+    assets: string;
+    /** land.via "review": the login whose comments are the review (default: the PR's author, the owner's own gh) */
+    owner?: string;
     /** the remote the landing PR goes to */
     remote: string;
     /** the landing PR's branch: `{stamp}` filled */
@@ -119,6 +125,8 @@ export type Config = {
     private: string[];
     /** files kept from the lane when its job lands */
     keep: Keep[];
+    /** land.via "review": pictures in the lane shown in the job's PR (`{key}` filled): the contact sheet… */
+    pictures: string[];
     /** run in the lane after a job is taken (`{key}` filled): pictures of the start, a brief… */
     onTake?: string;
     /** run in the main checkout after jobs land (`{keys}`: the keys, space-separated) */
@@ -192,8 +200,8 @@ const OBJECTS: Record<string, Record<string, Kind>> = {
   lanes: { dir: 'string', branch: 'string', max: 'number', sparseExclude: 'strings', setup: 'string', cleanPaths: 'strings', resetPaths: 'strings' },
   gate: { check: 'string', typecheck: 'string', affected: 'string', suite: 'string' },
   commit: { trailer: 'string', accept: 'strings', subject: 'string', exclude: 'strings' },
-  land: { scratch: 'string', via: 'string', remote: 'string', branch: 'string', merge: 'string' },
-  line: { queue: 'string', check: 'string', private: 'strings', keep: 'keeps', onTake: 'string', onLanded: 'string', prompt: 'string' },
+  land: { scratch: 'string', via: 'string', remote: 'string', branch: 'string', merge: 'string', reviewBranch: 'string', assets: 'string', owner: 'string' },
+  line: { queue: 'string', check: 'string', private: 'strings', keep: 'keeps', pictures: 'strings', onTake: 'string', onLanded: 'string', prompt: 'string' },
   agents: { builder: 'models', reviewer: 'object', secondLook: 'object' },
   nightly: { reports: 'string', worktree: 'string' },
 };
@@ -233,8 +241,9 @@ export function problems(raw: unknown): string[] {
   for (const re of ((r.line as { private?: unknown } | undefined)?.private as string[] | undefined) ?? []) { try { new RegExp(re); } catch { out.push(`line.private: "${re}" is not a regexp`); } }
   const br = (r.lanes as { branch?: unknown } | undefined)?.branch;
   if (typeof br === 'string' && !br.includes('{n}')) out.push('lanes.branch: must hold {n}');
-  const ld = r.land as { via?: unknown; merge?: unknown; branch?: unknown } | undefined;
-  if (ld?.via !== undefined && !['main', 'pr'].includes(ld.via as string)) out.push('land.via: main or pr');
+  const ld = r.land as { via?: unknown; merge?: unknown; branch?: unknown; reviewBranch?: unknown } | undefined;
+  if (ld?.via !== undefined && !['main', 'pr', 'review'].includes(ld.via as string)) out.push('land.via: main, pr or review');
+  if (typeof ld?.reviewBranch === 'string' && !ld.reviewBranch.includes('{key}')) out.push('land.reviewBranch: must hold {key}');
   if (ld?.merge !== undefined && !['rebase', 'merge', 'squash'].includes(ld.merge as string)) out.push('land.merge: rebase, merge or squash');
   if (typeof ld?.branch === 'string' && !ld.branch.includes('{stamp}')) out.push('land.branch: must hold {stamp}');
   if (r.clean !== undefined) {
@@ -313,12 +322,13 @@ export function loadConfig(cwd = process.cwd()): Config {
       subject: raw.commit?.subject ?? '{key} {title}',
       exclude: raw.commit?.exclude ?? [],
     },
-    land: { scratch: raw.land?.scratch ?? '.claude/land', via: raw.land?.via ?? 'main', remote: raw.land?.remote ?? 'origin', branch: raw.land?.branch ?? 'land/{stamp}', merge: raw.land?.merge ?? 'rebase' },
+    land: { scratch: raw.land?.scratch ?? '.claude/land', via: raw.land?.via ?? 'main', remote: raw.land?.remote ?? 'origin', branch: raw.land?.branch ?? 'land/{stamp}', merge: raw.land?.merge ?? 'rebase', reviewBranch: raw.land?.reviewBranch ?? 'model/{key}', assets: raw.land?.assets ?? 'review-assets', ...(raw.land?.owner ? { owner: raw.land.owner } : {}) },
     line: {
       queue: raw.line?.queue ?? '.cache/workbench/queue.json',
       check: raw.line?.check ?? '.cache/workbench/jobs/{key}/check.json',
       private: raw.line?.private ?? [],
       keep: raw.line?.keep ?? [],
+      pictures: raw.line?.pictures ?? [],
       ...(raw.line?.onTake ? { onTake: raw.line.onTake } : {}),
       ...(raw.line?.onLanded ? { onLanded: raw.line.onLanded } : {}),
       ...(raw.line?.prompt ? { prompt: raw.line.prompt } : {}),

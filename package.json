@@ -1,6 +1,6 @@
 {
   "name": "@smor/workbench",
-  "version": "0.1.0-dev",
+  "version": "0.2.0",
   "description": "The loop shared by smor's repos: a queue of jobs on reused worktrees, a machine-wide governor, tested commits and landings, night jobs and cross-repo sentinels.",
   "license": "MIT",
   "type": "module",
