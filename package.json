@@ -1,0 +1,22 @@
+{
+  "name": "@smor/workbench",
+  "version": "0.1.0-dev",
+  "description": "The loop shared by smor's repos: a queue of jobs on reused worktrees, a machine-wide governor, tested commits and landings, night jobs and cross-repo sentinels.",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "bin": { "wb": "bin/wb.ts" },
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.ts\"",
+    "typecheck": "tsc -p .",
+    "wb": "node bin/wb.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}
