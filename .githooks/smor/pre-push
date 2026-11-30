@@ -1,0 +1,29 @@
+#!/bin/sh
+# smor/.github shared pre-push hook: nothing is pushed to main. Main only moves by a merged pull request.
+# Synced into each repository as .githooks/smor/pre-push by scripts/adopt.sh; edit it in smor/.github.
+# Protected: main, master, the remote's default branch, and main=<branch> lines in .githooks/smor.conf.
+# GitHub refuses these pushes too (the "main moves only by pull request" ruleset); this says so earlier.
+remote=${1:-origin}
+protected="main master"
+default=$(git symbolic-ref -q --short "refs/remotes/$remote/HEAD" 2>/dev/null)
+[ -n "$default" ] && protected="$protected ${default#"$remote"/}"
+conf="$(git rev-parse --show-toplevel)/.githooks/smor.conf"
+[ -f "$conf" ] && protected="$protected $(sed -n 's/^main=//p' "$conf" | tr '\n' ' ')"
+
+zero=0000000000000000000000000000000000000000
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -z "$remote_ref" ] && continue
+  branch=${remote_ref#refs/heads/}
+  for p in $protected; do
+    [ "$branch" = "$p" ] || continue
+    [ "$local_sha" = "$zero" ] && what="delete" || what="push to"
+    cat >&2 <<MSG
+push refused: $what '$branch' on $remote. Main only moves by a merged pull request.
+Push a branch and open a PR instead:
+  git push -u $remote HEAD:<branch-name>     then open the PR with "Fixes #<n>"
+A line or a GSD milestone publishes its landings the same way (AGENTS.md, "One writer per change").
+MSG
+    exit 1
+  done
+done
+exit 0

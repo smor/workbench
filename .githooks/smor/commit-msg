@@ -1,0 +1,43 @@
+#!/bin/sh
+# smor/.github shared commit-msg hook: every commit names the issue or the job it serves.
+# Synced into each repository as .githooks/smor/commit-msg by scripts/adopt.sh; edit it in smor/.github.
+#
+# Accepted (any one is enough):
+#   #12, (#12), smor/507#12               an issue or PR, anywhere in the message
+#   Task:, Workbench-Job:, Speedrun-Model:  a job trailer (written by wb commit / pnpm 507 commit)
+#   docs(phase-43): …, feat(43-02): …     a GSD phase commit, on a milestone branch
+#   Merge …, Revert …, fixup! …           they carry their source's reference
+#   ref=<regex> lines in .githooks/smor.conf (a repository's own extra forms)
+msg_file=$1
+body=$(grep -v '^#' "$msg_file")
+subject=$(printf '%s\n' "$body" | sed -n '/[^[:space:]]/{p;q;}')
+
+case "$subject" in
+  Merge\ *|Revert\ *|fixup!*|squash!*|amend!*) exit 0 ;;
+esac
+
+ok() {
+  printf '%s\n' "$body" | grep -Eq "$1"
+}
+
+ok '(^|[^[:alnum:]&/])#[0-9]+' && exit 0
+ok '[[:alnum:]_.-]+/[[:alnum:]_.-]+#[0-9]+' && exit 0
+ok '^(Task|Workbench-Job|Speedrun-Model):[[:space:]]*[^[:space:]]' && exit 0
+printf '%s\n' "$subject" | grep -Eq '^[a-z]+\((phase-[0-9]+|[0-9]+-[0-9]+)[^)]*\)!?:' && exit 0
+
+conf="$(git rev-parse --show-toplevel)/.githooks/smor.conf"
+if [ -f "$conf" ]; then
+  for re in $(sed -n 's/^ref=//p' "$conf"); do
+    ok "$re" && exit 0
+  done
+fi
+
+cat >&2 <<'MSG'
+commit refused: the message names no issue or job.
+Name the issue the change serves, in the subject or the body: "Fix the gear mesh (#12)",
+"Fixes #12", or "smor/verb-nurbs-ts#91" for another repository. A job commit made by
+`wb commit` or `pnpm 507 commit` carries its trailer already.
+No issue yet? Open one first (gh issue create, or the issue forms), then commit.
+Rule: AGENTS.md, "Commits" (shared from smor/.github).
+MSG
+exit 1

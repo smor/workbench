@@ -1,0 +1,4 @@
+#!/bin/sh
+# The shared check (smor/.github), then this repository's own checks, if any, below it.
+input=$(cat)
+printf '%s\n' "$input" | "$(dirname "$0")/smor/pre-push" "$@" || exit 1
