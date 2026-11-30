@@ -9,6 +9,8 @@
  *   wb lane <n> [--reset|--remove]   create lane n (or reset it to main, or remove it)
  *   wb commit <key> [--title T] [--body B] [--trailer 'K: v']… [--staged] [--onto B] [--no-rebase] [--dry] [--retest]
  *   wb land [--branches 'lane-*'] [--untested]
+ *   wb line …                        the queue of jobs (line.ts: wb line help)
+ *   wb tree                          the git tree of this checkout's sources now (a check writes it in check.json)
  */
 import { spawn } from 'node:child_process';
 import { constants } from 'node:os';
@@ -16,9 +18,11 @@ import { clean, freeBytes, gb } from "./clean.js";
 import { loadConfig } from "./config.js";
 import { holders, isHeavy, memoryFree, withSlot } from "./governor.js";
 import { install, platformOf, remove, render } from "./schedule.js";
+import { fill, sh } from "./git.js";
 import { commitJob, retestJob } from "./commit.js";
 import { landOnce } from "./land.js";
-import { createLane, laneBranch, prepareLane, removeLane } from "./lanes.js";
+import { createLane, laneBranch, lanePath, mainOf, prepareLane, removeLane } from "./lanes.js";
+import * as L from "./line.js";
 const USAGE = `usage: wb <load|run|clean|schedule|config> …
   wb load
   wb run [--heavy] [--label L] -- <cmd…>
@@ -27,7 +31,20 @@ const USAGE = `usage: wb <load|run|clean|schedule|config> …
   wb config
   wb lane <n> [--reset|--remove]
   wb commit <key> [--title T] [--body B] [--trailer 'K: v']… [--staged] [--onto B] [--no-rebase] [--dry] [--retest]
-  wb land [--branches 'lane-*'] [--untested]`;
+  wb land [--branches 'lane-*'] [--untested]
+  wb line [ls|add|take|built|review|next|park|answer|move|skip|stage|pause|resume|lanes|land] …
+  wb tree`;
+const LINE_USAGE = `usage:
+  wb line [ls]
+  wb line add <key…> [--kind k] [--title t] [--note n] [--top]
+  wb line take <lane>
+  wb line built <key>
+  wb line review <key> pass|blocking [--visual] [--note n]
+  wb line next
+  wb line park <key> --question q
+  wb line answer <key> "…"
+  wb line move <key> <position> | skip <key> | stage <key> <stage> [--note n]
+  wb line pause | resume | lanes <n> | land`;
 /**
  * flags before `--` (`--x` → true, `--x v` → v when x takes a value; a flag given twice keeps each value in `many`),
  * positionals, and everything after `--`
@@ -186,8 +203,108 @@ ${r.message ?? r.error ?? ''}`);
                 console.log(`nothing landed${r.waiting.length ? `:\n${r.waiting.map((w) => `  ${w.branch || '-'}: ${w.why}`).join('\n')}` : ''}`);
             return r.conflicts.length || r.failed.length ? 1 : 0;
         }
+        case 'tree':
+            console.log(L.worktreeTree(cwd));
+            return 0;
+        case 'line':
+            return line(mainOf(cfg.root) === cfg.root ? cfg : loadConfig(mainOf(cfg.root)), args);
         default:
             console.error(USAGE);
             return 2;
     }
+}
+/** `wb line …`, run from the main checkout or a lane (the queue is the main checkout's) */
+async function line(cfg, args) {
+    const { flags, pos } = parse(args, ['kind', 'title', 'note', 'question']);
+    const [sub, ...rest] = pos;
+    const str = (k) => (typeof flags[k] === 'string' ? flags[k] : undefined);
+    if (sub === 'help') {
+        console.log(LINE_USAGE);
+        return 0;
+    }
+    if (sub === 'next') {
+        const { steps } = await L.next(cfg, { log: (s) => console.error(s) });
+        for (const s of steps)
+            console.log(JSON.stringify(cfg.line.prompt && s.agent?.role === 'builder' ? { ...s, prompt: cfg.line.prompt } : s));
+        return 0;
+    }
+    let out;
+    let after;
+    await L.withLineLock(cfg, () => {
+        const l = L.loadLine(cfg);
+        const job = () => L.jobOf(l, rest[0]);
+        switch (sub) {
+            case undefined:
+            case 'ls': break;
+            case 'add': {
+                const added = L.addJobs(l, rest.flatMap((a) => a.split(',')).filter(Boolean), { ...(str('kind') ? { kind: str('kind') } : {}), ...(str('title') ? { title: str('title') } : {}), ...(str('note') ? { note: str('note') } : {}), top: !!flags.top });
+                out = `added ${added.length}: ${added.map((j) => j.key).join(' ')}`;
+                break;
+            }
+            case 'take': {
+                const n = Number(rest[0]);
+                const j = L.take(cfg, l, n, (s) => console.error(s));
+                const path = lanePath(cfg, n);
+                out = j ? JSON.stringify({ key: j.key, kind: j.kind, lane: n, path, ...(j.title ? { title: j.title } : {}), ...(j.note ? { note: j.note } : {}), ...(j.answer ? { answer: j.answer } : {}), builder: { model: L.builderModel(cfg.agents, j.kind), context: 'fresh' }, ...(cfg.line.prompt ? { prompt: cfg.line.prompt } : {}) }) : l.paused ? 'paused' : 'nothing queued';
+                if (j && cfg.line.onTake)
+                    after = () => { const r = sh(fill(cfg.line.onTake, { key: j.key }), path); if (r.status !== 0)
+                        console.error(`line.onTake failed: ${r.output.trim().split('\n').slice(-3).join(' | ')}`); };
+                break;
+            }
+            case 'built': {
+                const j = job();
+                j.built = new Date().toISOString();
+                break;
+            }
+            case 'review':
+                L.review(job(), rest[1] ?? '', { visual: !!flags.visual, ...(str('note') ? { note: str('note') } : {}) });
+                break;
+            case 'park': {
+                const j = job();
+                j.question = str('question') ?? rest.slice(1).join(' ');
+                L.setStage(j, 'parked', j.question);
+                break;
+            }
+            case 'answer':
+                L.answer(l, job(), rest.slice(1).join(' '));
+                break;
+            case 'move':
+                L.move(l, job(), Number(rest[1] ?? 1));
+                break;
+            case 'skip':
+                L.setStage(job(), 'skipped');
+                break;
+            case 'stage': {
+                const st = rest[1];
+                if (!L.STAGES.includes(st))
+                    throw new Error(`stage: one of ${L.STAGES.join(', ')}`);
+                L.setStage(job(), st, str('note'));
+                break;
+            }
+            case 'pause':
+                l.paused = true;
+                break;
+            case 'resume':
+                l.paused = false;
+                break;
+            case 'lanes':
+                L.setLanes(l, Number(rest[0]));
+                break;
+            case 'land': {
+                const done = L.landLanes(cfg, l);
+                out = done.length ? `landed ${done.map((j) => `${j.key} ${j.commit}`).join(', ')}` : 'nothing to land';
+                if (done.length && cfg.line.onLanded)
+                    after = () => { sh(fill(cfg.line.onLanded, { keys: done.map((j) => j.key).join(' ') }), cfg.root); };
+                break;
+            }
+            default: throw new Error(`line ${sub}?\n${LINE_USAGE}`);
+        }
+        L.saveLine(cfg, l);
+        if (sub === undefined || sub === 'ls' || sub === 'land')
+            out = `${out ? `${out}\n` : ''}${L.describe(cfg, l)}`;
+    });
+    if (out)
+        console.log(out);
+    after?.();
+    return 0;
 }

@@ -28,6 +28,24 @@ export type Gate = {
     /** every test (the nightly) */
     suite?: string;
 };
+/** which model does what on the line; model names are free text (the agent tool's: opus, sonnet, haiku, or a local one) */
+export type Agents = {
+    /** the builder's model by job kind; `default` for a kind not listed */
+    builder: Record<string, string>;
+    reviewer: {
+        model: string;
+        context: 'fresh';
+    };
+    /** after blocking findings that include a visual one, fixed and green again: a second look at those only */
+    secondLook: {
+        model: string;
+    };
+};
+/** a file kept when a job lands (its lane is reset after): `from` in the lane, `to` in the main checkout; `{key}` filled */
+export type Keep = {
+    from: string;
+    to: string;
+};
 export type Config = {
     /** short name, used in labels (`local.<name>.<job>`), slot labels and notifications */
     name: string;
@@ -81,6 +99,23 @@ export type Config = {
         /** where landings make their scratch worktrees, relative to the repo */
         scratch: string;
     };
+    line: {
+        /** the queue, relative to the main checkout (its lock sits beside it) */
+        queue: string;
+        /** where a job's verdict is, relative to its lane: `{key}` filled */
+        check: string;
+        /** regexps over repo paths that belong to one job (a model's own folder): other paths are shared code */
+        private: string[];
+        /** files kept from the lane when its job lands */
+        keep: Keep[];
+        /** run in the lane after a job is taken (`{key}` filled): pictures of the start, a brief… */
+        onTake?: string;
+        /** run in the main checkout after jobs land (`{keys}`: the keys, space-separated) */
+        onLanded?: string;
+        /** the builder's prompt, relative to the main checkout (printed by take and next) */
+        prompt?: string;
+    };
+    agents: Agents;
 };
 /** an environment variable by its workbench name, then its 507 name (read during the move from 507) */
 export declare function env(name: string, legacy?: string): string | undefined;

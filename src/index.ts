@@ -8,3 +8,4 @@ export * from './gate.ts';
 export * from './lanes.ts';
 export * from './commit.ts';
 export * from './land.ts';
+export * as line from './line.ts';

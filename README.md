@@ -18,7 +18,7 @@ Design: [smor/workbench: design](https://claude.ai/artifact/LsnYwuNGAVcA9ReNjSgt
 | `clean`: sweep leftovers by rule | here (PR 1) |
 | `schedule`: night jobs as launchd agents (macOS) or systemd user timers (Linux) | here (PR 1) |
 | `lanes`, `commit`, `land` | here (PR 2) |
-| `line` (queue, take, park, next) | PR 3 |
+| `line` (queue, take, park, built, review, next) | here (PR 3) |
 | `nightly`, `sentinels`, forge adapter | PR 4 |
 | `affected` (tests a change can reach) | PR 6 |
 | `status`: every repo's dirty trees, unpushed commits and pin drift | PR 7 |
@@ -67,7 +67,30 @@ wb config                                   the config in effect
 wb lane <n> [--reset|--remove]              a reused worktree for jobs, on lane-<n>
 wb commit <key> [--title T] [--body B] [--trailer 'K: v']… [--staged] [--onto B] [--no-rebase] [--dry] [--retest]
 wb land [--branches 'lane-*'] [--untested]
+wb line [ls|add|take|built|review|next|park|answer|move|skip|stage|pause|resume|lanes|land] …
+wb tree                                     the git tree of this checkout's sources now
 ```
+
+## The line
+
+Jobs go one at a time from queued to landed, each on a lane. One agent builds, a fresh one reviews, and code does the
+rest: `wb line next`, run after every agent report, reads each lane's facts and prints one JSON line per job with its
+next step (`build`, `fix`, `review`, `second-look`, `wait`), committing and landing by itself when the review passed.
+
+| Step | Who | Command |
+| --- | --- | --- |
+| queue | owner | `wb line add <key…> [--kind k] [--title t] [--note n] [--top]` |
+| take | main session | `wb line take <lane>`: prints the job, the lane's path and the builder's model |
+| build | builder agent, in the lane | runs the repo's check until green, then `wb line built <key>` |
+| review | fresh reviewer agent | `wb line review <key> pass\|blocking [--visual] [--note n]` |
+| commit and land | `wb line next` | `wb commit` in the lane, then `wb land` |
+| steer | owner | `park`, `answer`, `move`, `skip`, `pause`, `resume`, `lanes <n>` |
+
+The repo's check writes the job's verdict where `line.check` says (default `.cache/workbench/jobs/<key>/check.json`):
+`{ "ok": true, "at": "<ISO time>", "tree": "<wb tree>" }`, with `"quick": true` for a partial check. A check is current
+only while `tree` is the lane's tree. Models come from `agents` (`builder` by job kind, with `default`; `reviewer`;
+`secondLook`). A parked job keeps its lane; when another job takes the lane, its work is saved on `parked/<key>` and
+put back when it is taken again.
 
 ## Commits and landings
 
