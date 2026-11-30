@@ -300,15 +300,15 @@ export function waitWhy(cfg, lane, waiting) {
     return `committed, not landed: ${w.length ? w.join('; ') : 'land found nothing to land for this job on its lane'}`;
 }
 /** land what the lanes committed; mark those jobs landed and keep their `line.keep` files */
-export function landLanes(cfg, l, log = console.log, waiting) {
-    const r = landOnce(cfg, { skip: unlandable(cfg, l), log });
+export function landLanes(cfg, l, log = console.log, waiting, forge) {
+    const r = landOnce(cfg, { skip: unlandable(cfg, l), log, ...(forge ? { forge } : {}) });
     waiting?.push(...r.waiting);
     const git = gitIn(cfg.root);
     const done = [];
     const trailers = [cfg.commit.trailer, ...cfg.commit.accept];
     for (const x of r.landed) {
         const body = git('log', '-1', '--format=%B', x.sha).stdout;
-        const key = trailers.map((t) => new RegExp(`^${t}: (\\S+)$`, 'm').exec(body)?.[1]).find(Boolean);
+        const key = x.key ?? trailers.map((t) => new RegExp(`^${t}: (\\S+)$`, 'm').exec(body)?.[1]).find(Boolean);
         const j = key ? l.jobs.find((jj) => jj.key === key && jj.stage !== 'landed') : undefined;
         if (!j)
             continue;
@@ -393,7 +393,7 @@ export async function next(cfg, o = {}) {
         }
         if (steps.some((s) => s.action === 'land')) {
             const waiting = [];
-            landed = landLanes(cfg, l, log, waiting);
+            landed = landLanes(cfg, l, log, waiting, o.forge);
             for (const s of steps)
                 if (s.action === 'land') {
                     const d = landed.find((j) => j.key === s.key);

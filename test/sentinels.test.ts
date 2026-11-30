@@ -25,7 +25,7 @@ function setup(tasks: object[]) {
   const pull = () => g(up, 'pull', '-q', '--ff-only');
   return { me, up, file, build, upstreamCommit, pull };
 }
-const forge = (states: Record<string, 'OPEN' | 'CLOSED'>): Forge => ({ issueStates: () => states });
+const forge = (states: Record<string, 'OPEN' | 'CLOSED'>): Pick<Forge, 'issueStates'> => ({ issueStates: () => states });
 
 describe('sentinels', () => {
   it('waiting, then heads-up on a matching commit upstream, then ready when the probe passes on the new build', () => {

@@ -1,5 +1,6 @@
 import type { Agents, Config } from './config.ts';
 import { type Waiting } from './land.ts';
+import type { Forge } from './forge.ts';
 export type Stage = 'queued' | 'building' | 'reviewing' | 'fixing' | 'committed' | 'landed' | 'parked' | 'skipped' | 'failed';
 export declare const STAGES: Stage[];
 /** a review: pass, or blocking findings; `visual`: a finding only a picture shows (the gates can't re-check it) */
@@ -125,7 +126,7 @@ export declare const unlandable: (cfg: Pick<Config, "lanes">, l: Line) => string
 /** why a committed job's lane didn't land, from land's reasons */
 export declare function waitWhy(cfg: Pick<Config, 'lanes'>, lane: number, waiting: Waiting[]): string;
 /** land what the lanes committed; mark those jobs landed and keep their `line.keep` files */
-export declare function landLanes(cfg: LineCfg, l: Line, log?: (s: string) => void, waiting?: Waiting[]): Job[];
+export declare function landLanes(cfg: LineCfg, l: Line, log?: (s: string) => void, waiting?: Waiting[], forge?: Forge): Job[];
 /** the tree a checkout's sources would commit as now (tracked and untracked, .gitignore respected), without staging */
 export declare function worktreeTree(dir: string): string;
 /** the facts of a job on its lane: its last check (and whether it is of the lane's sources as they are now) */
@@ -137,6 +138,7 @@ export declare function factsOf(cfg: LineCfg, j: Job): JobFacts;
 export declare function next(cfg: LineCfg, o?: {
     log?: (s: string) => void;
     facts?: (j: Job) => JobFacts;
+    forge?: Forge;
 }): Promise<{
     steps: NextStep[];
     landed: Job[];

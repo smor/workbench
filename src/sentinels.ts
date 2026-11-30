@@ -80,7 +80,7 @@ process.stdout.write('\\n@@' + JSON.stringify(r ? String(r) : false));`;
   return m ? (JSON.parse(m[1]!) as string | false) : false;
 }
 
-export type CheckOptions = { root: string; file: string; online?: boolean; pull?: boolean; forge?: Forge; log?: (s: string) => void };
+export type CheckOptions = { root: string; file: string; online?: boolean; pull?: boolean; forge?: Pick<Forge, 'issueStates'>; log?: (s: string) => void };
 
 export function check(o: CheckOptions): { statuses: Status[]; upstream: UpstreamState } {
   const w = loadWaiting(o.file), log = o.log ?? console.log;

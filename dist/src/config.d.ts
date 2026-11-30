@@ -98,6 +98,15 @@ export type Config = {
     land: {
         /** where landings make their scratch worktrees, relative to the repo */
         scratch: string;
+        /** how a landing reaches main: `main` moves the main checkout (pushed by hand), `pr` opens a landing PR and never
+         * moves main until the host merged it (for a main that takes nothing without a PR) */
+        via: 'main' | 'pr';
+        /** the remote the landing PR goes to */
+        remote: string;
+        /** the landing PR's branch: `{stamp}` filled */
+        branch: string;
+        /** how the host merges the landing PR: `rebase` keeps the tested trees and a linear history */
+        merge: 'rebase' | 'merge' | 'squash';
     };
     line: {
         /** the queue, relative to the main checkout (its lock sits beside it) */

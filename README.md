@@ -22,6 +22,7 @@ Design: [smor/workbench: design](https://claude.ai/artifact/LsnYwuNGAVcA9ReNjSgt
 | `nightly`, `sentinels`, `notify`, forge adapter | here (PR 4) |
 | `affected` (tests a change can reach) | PR 6 |
 | `status`: every repo's dirty trees, unpushed commits and pin drift | here (PR 7) |
+| landing through a PR, for a main that takes nothing without one | here (PR 8) |
 
 ## Use it in a repo
 
@@ -66,7 +67,7 @@ wb schedule [<job>] [--print|--install|--remove] [--at HH:MM]
 wb config                                   the config in effect
 wb lane <n> [--reset|--remove]              a reused worktree for jobs, on lane-<n>
 wb commit <key> [--title T] [--body B] [--trailer 'K: v']… [--staged] [--onto B] [--no-rebase] [--dry] [--retest]
-wb land [--branches 'lane-*'] [--untested]
+wb land [--branches 'lane-*'] [--untested]   on main, or through one landing PR (land.via pr)
 wb line [ls|add|take|built|review|next|park|answer|move|skip|stage|pause|resume|lanes|land] …
 wb tree                                     the git tree of this checkout's sources now
 wb nightly [--ref main] [--forks n] [--no-notify]
@@ -110,6 +111,25 @@ staged tree (everything else set aside), and commits only on green, with these t
 `wb land` in the main checkout moves main only to a tree that was tested: when main moved since, the combined tree's
 gates run in a scratch worktree first. `git log --grep` then answers what the machines did, and `git revert` undoes
 it. The trailer names are the ones smor/.github's shared AGENTS.md lists.
+
+### When main takes nothing without a PR
+
+With `"land": { "via": "pr" }`, `wb land` (and `wb line next`) never move main and never push it. Every ready lane is
+picked onto the remote's main in one scratch worktree (retested when main moved since its tests), pushed to
+`land/<stamp>`, and one landing PR is opened through the forge adapter. It is merged at once when the repo requires no
+check, else set to auto-merge (`land.merge`, `rebase` by default) and merged by the host once its checks pass. One
+landing PR is in flight at a time (`.cache/workbench/landing.json`): the next round sees it merged, fast-forwards the
+main checkout to the remote's main and marks its jobs landed. If the remote's main moves before it merges, it is
+closed and landed again, retested, on the new main, so what merges is always a tree that was tested. Commits on the
+local main that the remote lacks stop the round: they too go through a PR.
+
+```json
+"land": { "via": "pr", "remote": "origin", "branch": "land/{stamp}", "merge": "rebase" }
+```
+
+A required check on these PRs can read the trailers: every commit with a `Workbench-Job` (or `Speedrun-Model`) trailer
+carries `Tested-Affected: pass …` and `Tested-Tree`. It should not compare `Tested-Tree` with the commit's own tree:
+a landing retested on a newer main keeps the trailers of its first run.
 
 A gate command can print `wb-summary: <text>` to say what it covered; otherwise the trailer uses the runner's test-file
 count.
