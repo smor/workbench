@@ -50,8 +50,41 @@ export function prepareNightly(cfg: Cfg, ref: string, log: (s: string) => void =
   return p;
 }
 
-/** a JSON report as vitest and jest write it */
+/** a JSON report as vitest and jest write it (mocha's is converted by fromMocha) */
 export type SuiteJson = { testResults: { name: string; status: string; startTime: number; endTime: number; assertionResults: { fullName: string; status: string }[] }[] };
+
+/** a JSON report as mocha writes it (`--reporter json`) */
+export type MochaJson = { stats?: unknown; tests: { fullTitle: string; file?: string; duration?: number; err?: { message?: string } }[]; failures?: { fullTitle: string; file?: string }[] };
+
+/** mocha's report in the vitest/jest shape: one entry per file, its tests' durations summed */
+export function fromMocha(m: MochaJson): SuiteJson {
+  const files = new Map<string, SuiteJson['testResults'][number]>();
+  const failed = new Set((m.failures ?? []).map((f) => `${f.file ?? '?'}\0${f.fullTitle}`));
+  for (const t of m.tests) {
+    const name = t.file ?? '?';
+    const f = files.get(name) ?? { name, status: 'passed', startTime: 0, endTime: 0, assertionResults: [] };
+    const bad = failed.has(`${name}\0${t.fullTitle}`) || (t.err !== undefined && Object.keys(t.err).length > 0);
+    f.assertionResults.push({ fullName: t.fullTitle, status: bad ? 'failed' : 'passed' });
+    if (bad) f.status = 'failed';
+    f.endTime += t.duration ?? 0;
+    files.set(name, f);
+  }
+  // a failure with no test of its own (a before-all hook, a file that does not load)
+  for (const x of m.failures ?? []) if (!m.tests.some((t) => t.fullTitle === x.fullTitle && (t.file ?? '?') === (x.file ?? '?'))) {
+    const name = x.file ?? '?';
+    const f = files.get(name) ?? { name, status: 'failed', startTime: 0, endTime: 0, assertionResults: [] };
+    f.status = 'failed'; f.assertionResults.push({ fullName: x.fullTitle, status: 'failed' }); files.set(name, f);
+  }
+  return { testResults: [...files.values()] };
+}
+
+/** either report shape, or undefined */
+export function suiteOf(raw: unknown): SuiteJson | undefined {
+  const j = raw as Partial<SuiteJson & MochaJson>;
+  if (Array.isArray(j?.testResults)) return j as SuiteJson;
+  if (Array.isArray(j?.tests)) return fromMocha(j as MochaJson);
+  return undefined;
+}
 
 export function summarise(j: SuiteJson, wt: string): { redFiles: string[]; redTests: string[]; slowest: { file: string; s: number }[]; files: number } {
   const rel = (f: string) => relative(wt, f);
@@ -99,7 +132,7 @@ async function run(cfg: Cfg, o: NightlyOptions, ref: string, dir: string, log: (
   const minutes = (Date.now() - t0) / 60000;
   const status = r.status ?? 1, green = status === 0;
   let s: ReturnType<typeof summarise> | undefined;
-  try { if (existsSync(json)) s = summarise(JSON.parse(readFileSync(json, 'utf8')) as SuiteJson, wt); } catch { /* not a vitest/jest report */ }
+  try { const j = existsSync(json) ? suiteOf(JSON.parse(readFileSync(json, 'utf8'))) : undefined; if (j) s = summarise(j, wt); } catch { /* not a vitest, jest or mocha report */ }
   const md = [
     `# Nightly ${green ? 'green' : 'RED'}: ${ref} ${tip}`, '',
     `${new Date().toISOString()} · ${minutes.toFixed(1)} min · ${s?.files ?? '?'} test files · ${forks} forks · log ${relative(cfg.root, join(dir, `${stamp}.log`))}`, '',

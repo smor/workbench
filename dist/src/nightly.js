@@ -49,6 +49,40 @@ export function prepareNightly(cfg, ref, log = console.log) {
     }
     return p;
 }
+/** mocha's report in the vitest/jest shape: one entry per file, its tests' durations summed */
+export function fromMocha(m) {
+    const files = new Map();
+    const failed = new Set((m.failures ?? []).map((f) => `${f.file ?? '?'}\0${f.fullTitle}`));
+    for (const t of m.tests) {
+        const name = t.file ?? '?';
+        const f = files.get(name) ?? { name, status: 'passed', startTime: 0, endTime: 0, assertionResults: [] };
+        const bad = failed.has(`${name}\0${t.fullTitle}`) || (t.err !== undefined && Object.keys(t.err).length > 0);
+        f.assertionResults.push({ fullName: t.fullTitle, status: bad ? 'failed' : 'passed' });
+        if (bad)
+            f.status = 'failed';
+        f.endTime += t.duration ?? 0;
+        files.set(name, f);
+    }
+    // a failure with no test of its own (a before-all hook, a file that does not load)
+    for (const x of m.failures ?? [])
+        if (!m.tests.some((t) => t.fullTitle === x.fullTitle && (t.file ?? '?') === (x.file ?? '?'))) {
+            const name = x.file ?? '?';
+            const f = files.get(name) ?? { name, status: 'failed', startTime: 0, endTime: 0, assertionResults: [] };
+            f.status = 'failed';
+            f.assertionResults.push({ fullName: x.fullTitle, status: 'failed' });
+            files.set(name, f);
+        }
+    return { testResults: [...files.values()] };
+}
+/** either report shape, or undefined */
+export function suiteOf(raw) {
+    const j = raw;
+    if (Array.isArray(j?.testResults))
+        return j;
+    if (Array.isArray(j?.tests))
+        return fromMocha(j);
+    return undefined;
+}
 export function summarise(j, wt) {
     const rel = (f) => relative(wt, f);
     const redFiles = j.testResults.filter((t) => t.status === 'failed').map((t) => rel(t.name)).sort();
@@ -95,10 +129,11 @@ async function run(cfg, o, ref, dir, log, send) {
     const status = r.status ?? 1, green = status === 0;
     let s;
     try {
-        if (existsSync(json))
-            s = summarise(JSON.parse(readFileSync(json, 'utf8')), wt);
+        const j = existsSync(json) ? suiteOf(JSON.parse(readFileSync(json, 'utf8'))) : undefined;
+        if (j)
+            s = summarise(j, wt);
     }
-    catch { /* not a vitest/jest report */ }
+    catch { /* not a vitest, jest or mocha report */ }
     const md = [
         `# Nightly ${green ? 'green' : 'RED'}: ${ref} ${tip}`, '',
         `${new Date().toISOString()} · ${minutes.toFixed(1)} min · ${s?.files ?? '?'} test files · ${forks} forks · log ${relative(cfg.root, join(dir, `${stamp}.log`))}`, '',

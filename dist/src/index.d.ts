@@ -13,3 +13,4 @@ export * from './notify.ts';
 export * from './forge.ts';
 export * as nightly from './nightly.ts';
 export * as sentinels from './sentinels.ts';
+export * as status from './status.ts';

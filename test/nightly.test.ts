@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { nightly } from '../src/nightly.ts';
+import { nightly, suiteOf, summarise } from '../src/nightly.ts';
 import { notifier } from '../src/notify.ts';
 import { repo } from './helpers.ts';
 
@@ -45,6 +45,29 @@ describe('wb nightly', () => {
     const { root, cfg } = repo({ gate: { suite: 'echo boom; exit 2' } });
     assert.equal(await nightly(cfg(), { log: () => {}, send: async () => {} }), 2);
     assert.match(readFileSync(join(root, '.cache/workbench/nightly/latest.md'), 'utf8'), /## The end of the log\n\n```\nboom\n```/);
+  });
+});
+
+describe('mocha reports', () => {
+  it('mocha --reporter json is read like a vitest report: red tests, a failing hook, durations per file', () => {
+    const m = {
+      stats: {},
+      tests: [
+        { fullTitle: 'curve evaluates', file: '/w/test/curve.js', duration: 1200, err: {} },
+        { fullTitle: 'surface splits', file: '/w/test/surface.js', duration: 3000, err: { message: 'expected 2' } },
+        { fullTitle: 'surface trims', file: '/w/test/surface.js', duration: 500, err: {} },
+      ],
+      failures: [
+        { fullTitle: 'surface splits', file: '/w/test/surface.js' },
+        { fullTitle: '"before all" hook in "mesh"', file: '/w/test/mesh.js' },
+      ],
+    };
+    const s = summarise(suiteOf(m)!, '/w');
+    assert.equal(s.files, 3);
+    assert.deepEqual(s.redFiles, ['test/mesh.js', 'test/surface.js']);
+    assert.deepEqual(s.redTests, ['test/surface.js > surface splits', 'test/mesh.js > "before all" hook in "mesh"']);
+    assert.deepEqual(s.slowest[0], { file: 'test/surface.js', s: 4 });
+    assert.equal(suiteOf({ nothing: true }), undefined);
   });
 });
 

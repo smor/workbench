@@ -3,7 +3,7 @@ import { type Send } from './notify.ts';
 type Cfg = Pick<Config, 'root' | 'name' | 'main' | 'gate' | 'lanes' | 'land' | 'nightly' | 'notify'>;
 /** the nightly worktree, detached at `ref`, clean, linked, set up */
 export declare function prepareNightly(cfg: Cfg, ref: string, log?: (s: string) => void): string;
-/** a JSON report as vitest and jest write it */
+/** a JSON report as vitest and jest write it (mocha's is converted by fromMocha) */
 export type SuiteJson = {
     testResults: {
         name: string;
@@ -16,6 +16,26 @@ export type SuiteJson = {
         }[];
     }[];
 };
+/** a JSON report as mocha writes it (`--reporter json`) */
+export type MochaJson = {
+    stats?: unknown;
+    tests: {
+        fullTitle: string;
+        file?: string;
+        duration?: number;
+        err?: {
+            message?: string;
+        };
+    }[];
+    failures?: {
+        fullTitle: string;
+        file?: string;
+    }[];
+};
+/** mocha's report in the vitest/jest shape: one entry per file, its tests' durations summed */
+export declare function fromMocha(m: MochaJson): SuiteJson;
+/** either report shape, or undefined */
+export declare function suiteOf(raw: unknown): SuiteJson | undefined;
 export declare function summarise(j: SuiteJson, wt: string): {
     redFiles: string[];
     redTests: string[];
