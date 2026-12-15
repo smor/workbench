@@ -9,6 +9,7 @@ export function describe(c) {
         case 'create-issue': return `${c.repo}: open "${c.title}" (${[...c.labels, ...(c.type ? [`type ${c.type}`] : [])].join(', ')})`;
         case 'edit-issue': return `${c.content}: ${[c.reopen ? 'reopen' : '', c.body !== undefined ? 'rewrite its body' : ''].filter(Boolean).join(', ')}`;
         case 'pin': return `${c.content}: pin`;
+        case 'set-issue-field': return `${c.content} ${c.field}: ${c.to}`;
         case 'comment': return `${c.content}: comment "${short(c.body)}"`;
     }
 }
@@ -88,6 +89,13 @@ export function apply(host, project, changes, known = []) {
                 case 'comment': {
                     const { repo, number } = slug(real(c.content));
                     host.comment(repo, number, c.body);
+                    break;
+                }
+                case 'set-issue-field': {
+                    const id = ids.get(real(c.content));
+                    if (!id)
+                        throw new Error('no such issue');
+                    host.setIssueField(id, c.fieldId, c.optionId);
                     break;
                 }
             }

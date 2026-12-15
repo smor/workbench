@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { loadConfig, problems, type Tower } from '../src/config.ts';
-import { BODY_END, BODY_START, githubTower, MARK, nextStep, nightBody, readHistory, tower, type Change, type Item, type Open, type Rule, type TowerHost } from '../src/tower/index.ts';
+import { BODY_END, BODY_START, follow, githubTower, MARK, nights, nightMarker, red, redTitle, nextStep, nightBody, readHistory, tower, type Change, type Item, type Open, type Rule, type TowerHost } from '../src/tower/index.ts';
 import { fakeGh, nightAnswers, projectPages, Raw, repoAnswers } from './fake-github.ts';
 import { tmp } from './helpers.ts';
 
@@ -329,7 +329,7 @@ describe('wb tower: one issue per night job', () => {
   const world = (night: Parameters<typeof nightAnswers>[1], items: Parameters<typeof projectPages>[0] = [], open: Parameters<typeof repoAnswers>[1] = []) => fakeGh({
     TowerProject: projectPages(items), ...repoAnswers('smor/a', open), ...repoAnswers('smor/b', []), ...nightAnswers('smor/a', night), ...writes,
   });
-  const run = (t: Tower, gh: ReturnType<typeof fakeGh>, dry = false) => { const out = log(); const code = tower({ tower: t }, { host: githubTower(gh.run), log: out.log, now: NOW, timeZone: 'Europe/Paris', dry }); return { code, lines: out.lines }; };
+  const run = (t: Tower, gh: ReturnType<typeof fakeGh>, dry = false) => { const out = log(); const code = tower({ tower: t }, { host: githubTower(gh.run), log: out.log, now: NOW, timeZone: 'Europe/Paris', dry, rules: [follow('smor'), nights] }); return { code, lines: out.lines }; };
   const args = (w: { key: string; args: string[] }) => [w.key, ...w.args.filter((a) => /^(id|item|field|v|content|title|labels\[\]|type|state|name)=/.test(a))];
 
   it('reads the history: the last 14 nights, oldest first; a missing file, a torn line and a line without a date skipped', () => {
@@ -458,5 +458,122 @@ describe('wb tower: one issue per night job', () => {
     const r = run(t2, world({ label: false }), true);
     assert.equal(r.lines.filter((l) => l.includes('create the label')).length, 1);
     assert.ok(r.lines.includes('  smor/a night shadow Résultat: — → Pas tourné'));
+  });
+});
+
+describe('wb tower: a Nuit rouge issue per red test', () => {
+  const NOW = new Date('2026-12-15T07:00:00Z');
+  const PRIORITY = { options: { P0: 'IFSSO_p0', P1: 'IFSSO_p1' } };
+  const night = (at: string, redTests: string[] | null, more: Record<string, unknown> = {}) => JSON.stringify({ at, ref: 'main', tip: 'abc1234', green: false, minutes: 20, tests: 40, failures: redTests?.length ?? null, redTests, red: ['t/x.test.ts'], ...more });
+  function world(lines: string[], issues: { number: number; title: string; state?: 'OPEN' | 'CLOSED'; body?: string; comments?: string[]; priority?: string }[] = [], o: { priority?: boolean; jobs?: string[] } = {}) {
+    const dir = tmp('wb-red-');
+    const t: Tower = { ...TOWER, nights: (o.jobs ?? ['nightly']).map((job) => { const history = join(dir, `${job}.jsonl`); writeFileSync(history, `${lines.join('\n')}\n`); return { repo: 'smor/a', job, history }; }) };
+    const nightIssues = (o.jobs ?? ['nightly']).map((job, i) => ({ number: 9 - i, body: MARK(job) }));
+    let n = 70;
+    const gh = fakeGh({
+      TowerProject: projectPages(nightIssues.map((i) => ({ repo: 'smor/a', number: i.number, values: { 'Prochain pas': 'Nuit', Résultat: 'Rouge', 'Dernière nuit': '2026-12-15', Tests: 40 } }))),
+      ...repoAnswers('smor/a', nightIssues.map((i) => ({ number: i.number, labels: ['nightly'], type: 'Nightly' }))), ...repoAnswers('smor/b', []),
+      ...nightAnswers('smor/a', { pinned: nightIssues.map((i) => i.number), issues: [...nightIssues, ...issues.map((i) => ({ ...i, body: i.body ?? '' }))], ...(o.priority !== false ? { priority: PRIORITY.options } : {}) }),
+      TowerAddItem: { data: { addProjectV2ItemById: { item: { id: 'PVTI_new' } } } }, TowerSetField: { data: {} }, TowerSetIssueField: { data: {} }, TowerClearField: { data: {} },
+      'repos/smor/a/issues/9': {}, 'repos/smor/a/issues/31/comments': {}, 'repos/smor/a/issues/32/comments': {},
+      'repos/smor/a/issues': () => { n += 1; return { number: n, node_id: `I_new${n}` }; },
+    });
+    return { t, gh };
+  }
+  const go = (w: ReturnType<typeof world>, dry = false) => { const out = log(); const code = tower({ tower: w.t }, { host: githubTower(w.gh.run), log: out.log, now: NOW, timeZone: 'Europe/Paris', dry, rules: [red] }); return { code, lines: out.lines }; };
+  const created = (w: ReturnType<typeof world>) => w.gh.writes.filter((x) => x.key === 'repos/smor/a/issues').map((x) => x.args.find((a) => a.startsWith('title='))!.slice(6));
+
+  it('night 1, red A and B: two issues, P0, label nightly, type Bug, in the project as Nuit', () => {
+    const w = world([night('2026-12-15T02:30:00Z', ['t/x.test.ts > A', 't/x.test.ts > B'])]);
+    const r = go(w);
+    assert.equal(r.code, 0, r.lines.join('\n'));
+    assert.deepEqual(created(w), ['Nuit rouge : t/x.test.ts > A', 'Nuit rouge : t/x.test.ts > B']);
+    const first = w.gh.writes.find((x) => x.key === 'repos/smor/a/issues')!.args;
+    assert.ok(first.includes('labels[]=nightly') && first.includes('type=Bug'));
+    const body = first.find((a) => a.startsWith('body='))!;
+    assert.match(body, /Rouge la nuit du 2026-12-15, sur \[abc1234\]\(https:\/\/github\.com\/smor\/a\/commit\/abc1234\), dans le job de nuit `nightly` de smor\/a \(#9\)\./);
+    assert.ok(body.endsWith(nightMarker('nightly', '2026-12-15T02:30:00Z')));
+    assert.deepEqual(w.gh.writes.filter((x) => x.key === 'TowerSetIssueField').map((x) => x.args.filter((a) => /^(issue|field|option)=/.test(a))), [['issue=I_new71', 'field=IFSS_p', 'option=IFSSO_p0'], ['issue=I_new72', 'field=IFSS_p', 'option=IFSSO_p0']]);
+    assert.equal(w.gh.writes.filter((x) => x.key === 'TowerSetField' && x.args.includes('v=O_Nuit')).length, 2);
+  });
+
+  it('night 2, red A and C: a comment on A, an issue for C, nothing on B; the same night again: nothing', () => {
+    const at = '2026-12-15T02:30:00Z';
+    const w = world([night(at, ['t/x.test.ts > A', 't/x.test.ts > C'])], [
+      { number: 31, title: redTitle('t/x.test.ts > A'), body: `…\n${nightMarker('nightly', '2026-12-14T02:30:00Z')}`, priority: 'P0' },
+      { number: 32, title: redTitle('t/x.test.ts > B'), body: '…', priority: 'P0' },
+    ]);
+    const r = go(w);
+    assert.deepEqual(r.lines.slice(1, 3), ['  smor/a#31: comment "Encore rouge la nuit du 2026-12-15, sur [abc1234](https://github.com/smor/a/c…"', '  smor/a: open "Nuit rouge : t/x.test.ts > C" (nightly, type Bug)']);
+    assert.deepEqual(created(w), ['Nuit rouge : t/x.test.ts > C']);
+    assert.ok(!r.lines.some((l) => l.includes('#32')));
+    const again = world([night(at, ['t/x.test.ts > A', 't/x.test.ts > C'])], [
+      { number: 31, title: redTitle('t/x.test.ts > A'), body: '…', comments: [`Encore rouge…\n\n${nightMarker('nightly', at)}`], priority: 'P0' },
+      { number: 33, title: redTitle('t/x.test.ts > C'), body: `…\n${nightMarker('nightly', at)}`, priority: 'P0' },
+    ]);
+    assert.deepEqual(go(again).lines, ['Tour de contrôle: 1 items, 1 open in 2 repos, 0 changes']);
+  });
+
+  it('a closed "Nuit rouge" for the same test: a new issue', () => {
+    const w = world([night('2026-12-15T02:30:00Z', ['t/x.test.ts > A'])], [{ number: 31, title: redTitle('t/x.test.ts > A'), state: 'CLOSED' }]);
+    go(w);
+    assert.deepEqual(created(w), ['Nuit rouge : t/x.test.ts > A']);
+  });
+
+  it('more than 20 red tests: one issue for the job, with the list; the next flooded night comments it', () => {
+    const names = Array.from({ length: 21 }, (_, i) => `t/x.test.ts > T${i}`);
+    const w = world([night('2026-12-15T02:30:00Z', names)]);
+    go(w);
+    assert.deepEqual(created(w), ['Nuit rouge : 21 tests (nightly)']);
+    const next = world([night('2026-12-15T02:30:00Z', [...names, 'x > T21'])], [{ number: 31, title: 'Nuit rouge : 21 tests (nightly)', body: nightMarker('nightly', '2026-12-14T02:30:00Z'), priority: 'P0' }]);
+    assert.deepEqual(go(next).lines.slice(1), ['  smor/a#31: comment "Encore rouge la nuit du 2026-12-15, sur [abc1234](https://github.com/smor/a/c…"', '1 done']);
+    assert.match(next.gh.writes[0]!.args.find((x) => x.startsWith('body='))!, /: 22 tests\./);
+    assert.match(w.gh.writes.find((x) => x.key === 'repos/smor/a/issues')!.args.find((a) => a.startsWith('body='))!, /- `t\/x\.test\.ts > T20`/);
+  });
+
+  it('red files only (an older line): the files are named; a green, an old or a missing night: nothing', () => {
+    const w = world([night('2026-12-15T02:30:00Z', null)]);
+    go(w);
+    assert.deepEqual(created(w), ['Nuit rouge : t/x.test.ts (fichier rouge)']);
+    for (const lines of [[night('2026-12-15T02:30:00Z', [], { green: true })], [night('2026-12-13T18:59:00Z', ['t/x.test.ts > A'])]]) {
+      const q = world(lines);
+      assert.deepEqual(go(q).lines.slice(0, 1), ['Tour de contrôle: 1 items, 1 open in 2 repos, 0 changes']);
+    }
+  });
+
+  it('a long name is cut (by code point, trimmed); no Priority field: the issue opens without it; --dry writes nothing', () => {
+    assert.equal([...redTitle('😀'.repeat(300))].length, 240);
+    assert.equal(redTitle('t > A  '), 'Nuit rouge : t > A');
+    const d = world([night('2026-12-15T02:30:00Z', ['t/x.test.ts > A'])], [], { priority: false });
+    assert.ok(!go(d, true).lines.some((l) => l.includes('Priority')));
+    assert.deepEqual(d.gh.writes, []);
+    const w = world([night('2026-12-15T02:30:00Z', ['t/x.test.ts > A'])], [], { priority: false });
+    assert.equal(go(w).code, 0);
+    assert.deepEqual(created(w), ['Nuit rouge : t/x.test.ts > A']);
+    assert.deepEqual(w.gh.writes.filter((x) => x.key === 'TowerSetIssueField'), []);
+  });
+
+  it('an open one whose P0 write failed gets P0 again; a Priority the owner set is kept', () => {
+    const at = '2026-12-15T02:30:00Z';
+    const w = world([night(at, ['t/x.test.ts > A', 't/x.test.ts > B'])], [
+      { number: 31, title: redTitle('t/x.test.ts > A'), body: nightMarker('nightly', at) },
+      { number: 32, title: redTitle('t/x.test.ts > B'), body: nightMarker('nightly', at), priority: 'P1' },
+    ]);
+    assert.deepEqual(go(w).lines.slice(1), ['  smor/a#31 Priority: P0', '1 done']);
+  });
+
+  it('two jobs of one repo red on the same test: one issue', () => {
+    const w = world([night('2026-12-15T02:30:00Z', ['t/x.test.ts > A'])], [], { jobs: ['nightly', 'shadow'] });
+    go(w);
+    assert.deepEqual(created(w), ['Nuit rouge : t/x.test.ts > A']);
+  });
+
+  it('the default rules on a red night: the night issue and the red issue, once each, then a quiet run', () => {
+    const w = world([night('2026-12-15T02:30:00Z', ['t/x.test.ts > A'])]);
+    const out = log();
+    const code = tower({ tower: w.t }, { host: githubTower(w.gh.run), log: out.log, now: NOW, timeZone: 'Europe/Paris' });
+    assert.equal(code, 0, out.lines.join('\n'));
+    assert.deepEqual(created(w), ['Nuit rouge : t/x.test.ts > A']);
+    assert.equal(out.lines.filter((l) => l.includes('add to the project')).length, 1);
   });
 });
