@@ -67,19 +67,30 @@ export type NightLine = {
     report?: string;
     error?: string;
 };
-/** an issue labelled `nightly`, open or closed */
+/** an issue labelled `nightly`, open or closed, with its last comments and its Priority */
 export type NightIssue = {
     number: number;
     nodeId: string;
     state: 'open' | 'closed';
     title: string;
     body: string;
+    comments: string[];
+    priority?: string;
 };
-/** what a repo holds for its night jobs: whether the `nightly` label exists, its pinned issues, its nightly issues */
+/** an issue field of the repo's owner (Priority): its id and its options' ids by name */
+export type IssueField = {
+    id: string;
+    options: Record<string, string>;
+};
+/**
+ * what a repo holds for its night jobs: whether the `nightly` label exists, its pinned issues, its `nightly` issues
+ * (the 100 open ones updated last: a night issue is updated every night; and the 30 closed ones updated last: a closed night issue to reopen), its Priority field
+ */
 export type NightRepo = {
     label: boolean;
     pinned: number[];
     issues: NightIssue[];
+    priority?: IssueField;
 };
 /** a night job's state for the rules: its config, its last nights (oldest first), its repo's night issues */
 export type Night = {
@@ -112,6 +123,8 @@ export type TowerHost = {
     }): void;
     comment(repo: string, number: number, body: string): void;
     pin(issueId: string): void;
+    /** set a single-select issue field (Priority) on an issue */
+    setIssueField(issueId: string, fieldId: string, optionId: string): void;
 };
 /** a read that failed: the run stops before any write */
 export declare class ReadError extends Error {
@@ -121,9 +134,10 @@ export declare const PROJECT_QUERY = "query TowerProject($owner: String!, $numbe
 export declare function parseProject(pages: unknown): Project;
 /** a repo's open issues and pull requests (both from the issues list; reviewers from the pulls list) */
 export declare function parseOpen(repo: string, issuePages: unknown, pullPages: unknown): Open[];
-export declare const NIGHT_QUERY = "query TowerNights($owner: String!, $name: String!) {\n  repository(owner: $owner, name: $name) {\n    label(name: \"nightly\") { id }\n    pinnedIssues(first: 10) { nodes { issue { number } } }\n    issues(first: 100, labels: [\"nightly\"], states: [OPEN, CLOSED], orderBy: { field: CREATED_AT, direction: ASC }) { nodes { number id state title body } }\n  }\n}";
+export declare const NIGHT_QUERY = "query TowerNights($owner: String!, $name: String!) {\n  repository(owner: $owner, name: $name) {\n    label(name: \"nightly\") { id }\n    pinnedIssues(first: 10) { nodes { issue { number } } }\n    open: issues(first: 100, labels: [\"nightly\"], states: [OPEN], orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ...TowerNightIssue } }\n    closed: issues(first: 30, labels: [\"nightly\"], states: [CLOSED], orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ...TowerNightIssue } }\n    issueFields(first: 50) { nodes { ... on IssueFieldSingleSelect { id name options { id name } } } }\n  }\n}\nfragment TowerNightIssue on Issue {\n  number id state title body\n  comments(last: 30) { nodes { body } }\n  issueFieldValues(first: 10) { nodes { ... on IssueFieldSingleSelectValue { name field { ... on IssueFieldSingleSelect { name } } } } }\n}";
 export declare function parseNightRepo(j: unknown): NightRepo;
 export declare const CLEAR_FIELD = "mutation TowerClearField($project: ID!, $item: ID!, $field: ID!) {\n  clearProjectV2ItemFieldValue(input: { projectId: $project, itemId: $item, fieldId: $field }) { projectV2Item { id } }\n}";
+export declare const SET_ISSUE_FIELD = "mutation TowerSetIssueField($issue: ID!, $field: ID!, $option: ID!) {\n  setIssueFieldValue(input: { issueId: $issue, issueFields: [{ fieldId: $field, singleSelectOptionId: $option }] }) { issue { number } }\n}";
 export declare const PIN = "mutation TowerPin($id: ID!) { pinIssue(input: { issueId: $id }) { issue { id } } }";
 export declare const ADD_ITEM = "mutation TowerAddItem($project: ID!, $content: ID!) {\n  addProjectV2ItemById(input: { projectId: $project, contentId: $content }) { item { id } }\n}";
 export declare const setFieldMutation: (fieldType: string) => string;

@@ -23,7 +23,7 @@ Design: [smor/workbench: design](https://claude.ai/artifact/LsnYwuNGAVcA9ReNjSgt
 | `affected` (tests a change can reach) | PR 6 |
 | `status`: every repo's dirty trees, unpushed commits and pin drift | here (PR 7) |
 | landing through a PR, for a main that takes nothing without one | here (PR 8) |
-| `tower`: the control tower project follows the issues (#12, phase 1; plan in `.planning/`) | steps 1 to 3: reads, `--dry`, Prochain pas, one issue per night job |
+| `tower`: the control tower project follows the issues (#12, phase 1; plan in `.planning/`) | steps 1 to 4: reads, `--dry`, Prochain pas, one issue per night job, a Nuit rouge issue per red test |
 
 ## Use it in a repo
 

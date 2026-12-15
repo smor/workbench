@@ -108,8 +108,15 @@ export const NIGHT_QUERY = `query TowerNights($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     label(name: "nightly") { id }
     pinnedIssues(first: 10) { nodes { issue { number } } }
-    issues(first: 100, labels: ["nightly"], states: [OPEN, CLOSED], orderBy: { field: CREATED_AT, direction: ASC }) { nodes { number id state title body } }
+    open: issues(first: 100, labels: ["nightly"], states: [OPEN], orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ...TowerNightIssue } }
+    closed: issues(first: 30, labels: ["nightly"], states: [CLOSED], orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ...TowerNightIssue } }
+    issueFields(first: 50) { nodes { ... on IssueFieldSingleSelect { id name options { id name } } } }
   }
+}
+fragment TowerNightIssue on Issue {
+  number id state title body
+  comments(last: 30) { nodes { body } }
+  issueFieldValues(first: 10) { nodes { ... on IssueFieldSingleSelectValue { name field { ... on IssueFieldSingleSelect { name } } } } }
 }`;
 export function parseNightRepo(j) {
     const g = j;
@@ -118,14 +125,22 @@ export function parseNightRepo(j) {
     const r = g.data?.repository;
     if (!r)
         throw new ReadError('repository not found');
+    const p = r.issueFields?.nodes.find((f) => f.name === 'Priority' && f.id);
     return {
         label: r.label !== null,
         pinned: r.pinnedIssues.nodes.map((n) => n.issue.number),
-        issues: r.issues.nodes.map((i) => ({ number: i.number, nodeId: i.id, state: i.state === 'CLOSED' ? 'closed' : 'open', title: i.title, body: i.body })),
+        issues: [...r.open.nodes, ...r.closed.nodes].map((i) => {
+            const priority = i.issueFieldValues?.nodes.find((v) => v.field?.name === 'Priority')?.name;
+            return { number: i.number, nodeId: i.id, state: i.state === 'CLOSED' ? 'closed' : 'open', title: i.title, body: i.body, comments: (i.comments?.nodes ?? []).map((c) => c.body), ...(priority ? { priority } : {}) };
+        }),
+        ...(p ? { priority: { id: p.id, options: Object.fromEntries((p.options ?? []).map((o) => [o.name, o.id])) } } : {}),
     };
 }
 export const CLEAR_FIELD = `mutation TowerClearField($project: ID!, $item: ID!, $field: ID!) {
   clearProjectV2ItemFieldValue(input: { projectId: $project, itemId: $item, fieldId: $field }) { projectV2Item { id } }
+}`;
+export const SET_ISSUE_FIELD = `mutation TowerSetIssueField($issue: ID!, $field: ID!, $option: ID!) {
+  setIssueFieldValue(input: { issueId: $issue, issueFields: [{ fieldId: $field, singleSelectOptionId: $option }] }) { issue { number } }
 }`;
 export const PIN = `mutation TowerPin($id: ID!) { pinIssue(input: { issueId: $id }) { issue { id } } }`;
 export const ADD_ITEM = `mutation TowerAddItem($project: ID!, $content: ID!) {
@@ -213,6 +228,9 @@ export function githubTower(run = gh) {
         },
         comment(repo, number, body) {
             wrote(run(['api', '-X', 'POST', `repos/${repo}/issues/${number}/comments`, '-f', `body=${body}`]), `commenting #${number}`);
+        },
+        setIssueField(issueId, fieldId, optionId) {
+            wrote(run(['api', 'graphql', '-f', `query=${SET_ISSUE_FIELD}`, '-f', `issue=${issueId}`, '-f', `field=${fieldId}`, '-f', `option=${optionId}`]), 'setting an issue field');
         },
         pin(issueId) {
             wrote(run(['api', 'graphql', '-f', `query=${PIN}`, '-f', `id=${issueId}`]), 'pinning');

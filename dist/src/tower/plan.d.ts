@@ -44,6 +44,13 @@ export type Change = {
     kind: 'pin';
     content: string;
 } | {
+    kind: 'set-issue-field';
+    content: string;
+    field: string;
+    fieldId: string;
+    to: string;
+    optionId: string;
+} | {
     kind: 'comment';
     content: string;
     body: string;

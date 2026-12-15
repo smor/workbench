@@ -15,6 +15,7 @@ export type Change =
   | { kind: 'create-issue'; content: string; repo: string; title: string; body: string; labels: string[]; type?: string }
   | { kind: 'edit-issue'; content: string; body?: string; reopen?: boolean }
   | { kind: 'pin'; content: string }
+  | { kind: 'set-issue-field'; content: string; field: string; fieldId: string; to: string; optionId: string }
   | { kind: 'comment'; content: string; body: string };
 
 /**
@@ -37,6 +38,7 @@ export function describe(c: Change): string {
     case 'create-issue': return `${c.repo}: open "${c.title}" (${[...c.labels, ...(c.type ? [`type ${c.type}`] : [])].join(', ')})`;
     case 'edit-issue': return `${c.content}: ${[c.reopen ? 'reopen' : '', c.body !== undefined ? 'rewrite its body' : ''].filter(Boolean).join(', ')}`;
     case 'pin': return `${c.content}: pin`;
+    case 'set-issue-field': return `${c.content} ${c.field}: ${c.to}`;
     case 'comment': return `${c.content}: comment "${short(c.body)}"`;
   }
 }
@@ -102,6 +104,12 @@ export function apply(host: TowerHost, project: Project, changes: Change[], know
           break;
         }
         case 'comment': { const { repo, number } = slug(real(c.content)); host.comment(repo, number, c.body); break; }
+        case 'set-issue-field': {
+          const id = ids.get(real(c.content));
+          if (!id) throw new Error('no such issue');
+          host.setIssueField(id, c.fieldId, c.optionId);
+          break;
+        }
       }
       done++;
     } catch (e) {

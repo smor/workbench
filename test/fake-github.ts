@@ -3,6 +3,8 @@
  * every write. Answers have the shape of real ones (recorded from project 3 and the repos on 2026-12-15) but invented
  * contents: smor/507 is private. A call with no answer fails the test, so a read is never silently empty.
  *
+ * An answer may be a function of the call's arguments (an issue number that grows with each issue opened).
+ *
  * Keys: a GraphQL call by its operation name (`TowerProject`), with `:owner/name` when it names a repo
  * (`TowerNights:smor/a`); a REST call by its endpoint
  * (`repos/o/r/issues?state=open&per_page=100`). Reads are paginated by gh itself (`--paginate --slurp`), so one answer
@@ -23,6 +25,7 @@ export function fakeGh(answers: Record<string, unknown>): { run: Run; calls: Cal
     const a = answers[key];
     if (a instanceof Error) return { status: 1, stdout: JSON.stringify({ message: a.message }), stderr: '' };
     if (a instanceof Raw) return { status: a.status, stdout: a.stdout, stderr: '' };
+    if (typeof a === 'function') return { status: 0, stdout: JSON.stringify((a as (args: string[]) => unknown)(args)), stderr: '' };
     return { status: 0, stdout: JSON.stringify(a), stderr: '' };
   };
   return { run, calls, writes };
@@ -127,13 +130,21 @@ export function repoAnswers(repo: string, open: FakeOpen[]): Record<string, unkn
   };
 }
 
-export type FakeNightIssue = { number: number; state?: 'OPEN' | 'CLOSED'; title?: string; body: string };
+export type FakeNightIssue = { number: number; state?: 'OPEN' | 'CLOSED'; title?: string; body: string; comments?: string[]; priority?: string };
+
+const node = (repo: string, i: FakeNightIssue) => ({
+  number: i.number, id: nodeId(repo, i.number, 'issue'), state: i.state ?? 'OPEN', title: i.title ?? `Item ${i.number}`, body: i.body,
+  comments: { nodes: (i.comments ?? []).map((body) => ({ body })) },
+  issueFieldValues: { nodes: i.priority ? [{ name: i.priority, field: { name: 'Priority' } }] : [] },
+});
 
 /** a repo's night issues, as the TowerNights query gives them */
-export function nightAnswers(repo: string, o: { label?: boolean; pinned?: number[]; issues?: FakeNightIssue[] } = {}): Record<string, unknown> {
+export function nightAnswers(repo: string, o: { label?: boolean; pinned?: number[]; issues?: FakeNightIssue[]; priority?: Record<string, string> } = {}): Record<string, unknown> {
   return { [`TowerNights:${repo}`]: { data: { repository: {
     label: o.label === false ? null : { id: 'LA_1' },
     pinnedIssues: { nodes: (o.pinned ?? []).map((number) => ({ issue: { number } })) },
-    issues: { nodes: (o.issues ?? []).map((i) => ({ number: i.number, id: nodeId(repo, i.number, 'issue'), state: i.state ?? 'OPEN', title: i.title ?? `Item ${i.number}`, body: i.body })) },
+    issueFields: { nodes: o.priority ? [{ id: 'IFSS_p', name: 'Priority', options: Object.entries(o.priority).map(([name, id]) => ({ id, name })) }, {}] : [] },
+    open: { nodes: (o.issues ?? []).filter((i) => i.state !== 'CLOSED').map((i) => node(repo, i)) },
+    closed: { nodes: (o.issues ?? []).filter((i) => i.state === 'CLOSED').map((i) => node(repo, i)) },
   } } } };
 }
