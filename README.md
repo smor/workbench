@@ -23,6 +23,7 @@ Design: [smor/workbench: design](https://claude.ai/artifact/LsnYwuNGAVcA9ReNjSgt
 | `affected` (tests a change can reach) | PR 6 |
 | `status`: every repo's dirty trees, unpushed commits and pin drift | here (PR 7) |
 | landing through a PR, for a main that takes nothing without one | here (PR 8) |
+| `tower`: the control tower project follows the issues (#12, phase 1; plan in `.planning/`) | step 1 here: reads, `--dry` |
 
 ## Use it in a repo
 
@@ -73,6 +74,7 @@ wb tree                                     the git tree of this checkout's sour
 wb nightly [--ref main] [--forks n] [--no-notify]
 wb sentinels [--offline] [--pull] [--hook] | wb sentinels done <id>
 wb status [--offline] [--hook] [--strict]   every repo on this machine: dirty, unpushed, behind, worktrees, pin drift
+wb tower [--dry]                            the control tower project follows the issues of workbench.json's tower.repos
 ```
 
 ## The line

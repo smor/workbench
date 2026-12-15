@@ -135,12 +135,29 @@ export type Config = {
   };
   /** waiting files (sentinels.ts), relative to the repo */
   sentinels: string[];
+  /** `wb tower`: the project that follows these repos' issues (tower/); undefined when the repo has no tower section */
+  tower?: Tower;
+};
+
+/** a night job `wb tower` reports on: its repo, its name, the history file it appends one JSON line to per night */
+export type TowerNight = { repo: string; job: string; history: string };
+
+export type Tower = {
+  /** `owner/name` of every repo whose issues and PRs the project follows */
+  repos: string[];
+  /** the GitHub project (v2), by its owner's login and its number */
+  project: { owner: string; number: number };
+  /** the login whose review requests and labels count (the owner of the repos) */
+  owner: string;
+  /** night jobs, their history paths expanded (`~`) */
+  nights: TowerNight[];
 };
 
 type Raw = Partial<Pick<Config, 'name' | 'main' | 'clean' | 'night' | 'gate'>> & {
   line?: Partial<Config['line']>;
   nightly?: Partial<Config['nightly']>;
   sentinels?: string | string[];
+  tower?: Omit<Tower, 'nights'> & { nights?: TowerNight[] };
   agents?: { builder?: Record<string, string>; reviewer?: Partial<Agents['reviewer']>; secondLook?: Partial<Agents['secondLook']> };
   governor?: Partial<Config['governor']>;
   notify?: Partial<Config['notify']>;
@@ -183,7 +200,7 @@ export function findConfig(cwd: string): string | undefined {
   }
 }
 
-const TOP = new Set(['$schema', '$comment', 'name', 'main', 'governor', 'clean', 'night', 'notify', 'lanes', 'gate', 'commit', 'land', 'line', 'agents', 'sentinels']);
+const TOP = new Set(['$schema', '$comment', 'name', 'main', 'governor', 'clean', 'night', 'notify', 'lanes', 'gate', 'commit', 'land', 'line', 'agents', 'sentinels', 'tower']);
 type Kind = 'string' | 'number' | 'strings' | 'keeps' | 'models' | 'object';
 /** the objects of workbench.json whose keys are known: each key's kind */
 const OBJECTS: Record<string, Record<string, Kind>> = {
@@ -255,6 +272,40 @@ export function problems(raw: unknown): string[] {
       if (x?.run !== undefined && typeof x.run !== 'string') out.push(`night[${i}].run: a command`);
       if (x?.log !== undefined && typeof x.log !== 'string') out.push(`night[${i}].log: a path`);
       for (const k of Object.keys(x ?? {})) if (!['job', 'at', 'run', 'log'].includes(k)) out.push(`night[${i}]: unknown key "${k}"`);
+    });
+  }
+  if (r.tower !== undefined) out.push(...towerProblems(r.tower));
+  return out;
+}
+
+const SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+function towerProblems(t: unknown): string[] {
+  if (typeof t !== 'object' || t === null || Array.isArray(t)) return ['tower: an object'];
+  const out: string[] = [];
+  const x = t as Record<string, unknown>;
+  for (const k of Object.keys(x)) if (!['repos', 'project', 'owner', 'nights'].includes(k)) out.push(`tower: unknown key "${k}"`);
+  const repos = Array.isArray(x.repos) ? x.repos : [];
+  if (!Array.isArray(x.repos) || !repos.length) out.push('tower.repos: a list of owner/name, at least one');
+  for (const r of repos) if (typeof r !== 'string' || !SLUG.test(r)) out.push(`tower.repos: "${String(r)}" is not owner/name`);
+  const seen = repos.map((r) => String(r).toLowerCase());
+  if (new Set(seen).size !== seen.length) out.push('tower.repos: a repo is listed twice');
+  const p = x.project as Record<string, unknown> | undefined;
+  if (typeof p !== 'object' || p === null || Array.isArray(p)) out.push('tower.project: {owner, number}');
+  else {
+    for (const k of Object.keys(p)) if (!['owner', 'number'].includes(k)) out.push(`tower.project: unknown key "${k}"`);
+    if (typeof p.owner !== 'string' || !p.owner) out.push('tower.project.owner: a login');
+    if (typeof p.number !== 'number' || !Number.isInteger(p.number) || p.number < 1) out.push('tower.project.number: a project number');
+  }
+  if (typeof x.owner !== 'string' || !x.owner) out.push('tower.owner: a login');
+  if (x.nights !== undefined) {
+    if (!Array.isArray(x.nights)) out.push('tower.nights: a list of {repo, job, history}');
+    else x.nights.forEach((n: unknown, i) => {
+      const y = n as Record<string, unknown> | null;
+      for (const k of Object.keys(y ?? {})) if (!['repo', 'job', 'history'].includes(k)) out.push(`tower.nights[${i}]: unknown key "${k}"`);
+      if (typeof y?.repo !== 'string' || !repos.includes(y.repo)) out.push(`tower.nights[${i}].repo: one of tower.repos`);
+      if (typeof y?.job !== 'string' || !/^[a-z0-9-]+$/.test(y.job)) out.push(`tower.nights[${i}].job: a job name (a-z 0-9 -)`);
+      if (typeof y?.history !== 'string' || !y.history) out.push(`tower.nights[${i}].history: a path`);
     });
   }
   return out;
@@ -330,5 +381,6 @@ export function loadConfig(cwd = process.cwd()): Config {
     },
     nightly: { reports: raw.nightly?.reports ?? '.cache/workbench/nightly', worktree: raw.nightly?.worktree ?? '.claude/nightly' },
     sentinels: typeof raw.sentinels === 'string' ? [raw.sentinels] : raw.sentinels ?? [],
+    ...(raw.tower ? { tower: { ...raw.tower, nights: (raw.tower.nights ?? []).map((n) => ({ ...n, history: expand(n.history, root) })) } } : {}),
   };
 }

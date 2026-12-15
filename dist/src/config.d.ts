@@ -133,6 +133,27 @@ export type Config = {
     };
     /** waiting files (sentinels.ts), relative to the repo */
     sentinels: string[];
+    /** `wb tower`: the project that follows these repos' issues (tower/); undefined when the repo has no tower section */
+    tower?: Tower;
+};
+/** a night job `wb tower` reports on: its repo, its name, the history file it appends one JSON line to per night */
+export type TowerNight = {
+    repo: string;
+    job: string;
+    history: string;
+};
+export type Tower = {
+    /** `owner/name` of every repo whose issues and PRs the project follows */
+    repos: string[];
+    /** the GitHub project (v2), by its owner's login and its number */
+    project: {
+        owner: string;
+        number: number;
+    };
+    /** the login whose review requests and labels count (the owner of the repos) */
+    owner: string;
+    /** night jobs, their history paths expanded (`~`) */
+    nights: TowerNight[];
 };
 /** an environment variable by its workbench name, then its 507 name (read during the move from 507) */
 export declare function env(name: string, legacy?: string): string | undefined;

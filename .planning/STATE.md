@@ -1,9 +1,9 @@
 # State
 
 **Milestone:** smor/workbench#12, phase 1 (`wb tower`)
-**Status:** planned, not started (2026-12-15)
-**Current phase:** 1, Foundation (not started)
-**Next step:** the owner merges the plan PR; then a builder takes phase 1 on `wb/tower-1-foundation`.
+**Status:** phase 1 built (2026-12-15), in review
+**Current phase:** 1, Foundation: built on `wb/tower-1-foundation` (01-01-SUMMARY.md)
+**Next step:** the owner merges the plan PR and phase 1's PR; then phase 2 on `wb/tower-2-follow`.
 
 ## Open questions for the owner
 
@@ -21,6 +21,7 @@ Each has a recommended answer that the plans follow until the owner says otherwi
 ## Decisions log
 
 - 2026-12-15, the owner: one small PR per phase, short branches, no milestone branch (PROJECT.md).
+- 2026-12-15, the owner said "go" before the plan PR merged: phase 1's PR is stacked on the plan's branch.
 
 ## Blockers
 

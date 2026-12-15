@@ -1,0 +1,48 @@
+/**
+ * `wb tower [--dry]`: GitHub project 3 ("Tour de contrôle") follows the issues of the repos in workbench.json's
+ * `tower` (smor/workbench#12, phase 1; the plan is .planning/). It reads a snapshot (the project and every open issue
+ * and pull request), runs the rules over it, prints one line per change, and applies them unless `--dry`.
+ *
+ * Exit codes: 0 when every change was made (or --dry); 1 when a write failed (the others were still made); 2 when a
+ * read failed, before any write, so a half-read snapshot never drives writes.
+ */
+import type { Config } from '../config.ts';
+import { githubTower, ReadError, type TowerHost } from './host.ts';
+import { apply, describe, type Rule, type Snapshot } from './plan.ts';
+
+export { describe, apply } from './plan.ts';
+export type { Change, Rule, Snapshot } from './plan.ts';
+export * from './host.ts';
+
+/** the rules, in the order their changes are applied (each phase of .planning/ROADMAP.md adds one) */
+export const RULES: Rule[] = [];
+
+export function snapshot(host: TowerHost, tower: NonNullable<Config['tower']>, now: Date): Snapshot {
+  const project = host.project(tower.project.owner, tower.project.number);
+  const open = tower.repos.flatMap((r) => host.openItems(r));
+  return { project, open, now };
+}
+
+export type TowerOptions = { dry?: boolean; now?: Date; host?: TowerHost; log?: (s: string) => void; rules?: Rule[] };
+
+export function tower(cfg: Pick<Config, 'tower'>, o: TowerOptions = {}): number {
+  const log = o.log ?? console.log;
+  if (!cfg.tower) { log('wb tower: workbench.json has no tower section'); return 2; }
+  const host = o.host ?? githubTower();
+  let s: Snapshot;
+  try {
+    s = snapshot(host, cfg.tower, o.now ?? new Date());
+  } catch (e) {
+    if (!(e instanceof ReadError)) throw e;
+    log(`wb tower: could not read GitHub, nothing changed: ${e.message}`);
+    return 2;
+  }
+  const changes = (o.rules ?? RULES).flatMap((r) => r(s));
+  log(`${s.project.title}: ${s.project.items.length} items, ${s.open.length} open in ${cfg.tower.repos.length} repos, ${changes.length} change${changes.length === 1 ? '' : 's'}${o.dry ? ' (dry run: nothing written)' : ''}`);
+  for (const c of changes) log(`  ${describe(c)}`);
+  if (o.dry || !changes.length) return 0;
+  const r = apply(host, s.project, changes);
+  for (const f of r.failed) log(`  FAILED ${describe(f.change)}: ${f.error}`);
+  log(`${r.done} done${r.failed.length ? `, ${r.failed.length} failed` : ''}`);
+  return r.failed.length ? 1 : 0;
+}
