@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { install, plist, remove, render, systemdUnits } from '../src/schedule.ts';
 import { tmp } from './helpers.ts';
+import { loadConfig } from '../src/config.ts';
+import { fileURLToPath } from 'node:url';
 
 // the agent 507's launchd.ts wrote for its shadow run, byte for byte
 const shadowPlist = (root: string) => `<?xml version="1.0" encoding="UTF-8"?>
@@ -24,6 +26,15 @@ const shadowPlist = (root: string) => `<?xml version="1.0" encoding="UTF-8"?>
 const shadow = { job: 'shadow', at: '00:30', run: 'pnpm 507 shadow', log: '.cache/shadow/launchd.log' };
 
 describe('night jobs: launchd', () => {
+  it("workbench's own wb tower runs at 07:00, from this repo's workbench.json", () => {
+    const root = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
+    const cfg = loadConfig(root);
+    const job = cfg.night.find((j) => j.job === 'tower')!;
+    const text = plist(cfg.root, cfg.name, job);
+    assert.match(text, /<string>local\.workbench\.tower<\/string>/);
+    assert.match(text, /&amp;&amp; node bin\/wb\.ts tower<\/string>/);
+    assert.match(text, /<key>Hour<\/key><integer>7<\/integer><key>Minute<\/key><integer>0<\/integer>/);
+  });
   it("507's shadow agent, byte for byte, from its workbench.json entry", () => {
     assert.equal(plist('/Users/me/dev/507', '507', shadow), shadowPlist('/Users/me/dev/507'));
     assert.throws(() => plist('/r', '507', { ...shadow, at: '7' }), /HH:MM/);

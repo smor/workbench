@@ -26,7 +26,9 @@ export type Item = {
   values: Record<string, Value>;
 };
 
-export type Project = { id: string; title: string; fields: Record<string, Field>; items: Item[] };
+/** the project's last status update */
+export type ProjectStatus = { status: string; body: string };
+export type Project = { id: string; title: string; fields: Record<string, Field>; items: Item[]; status?: ProjectStatus };
 
 /** an open issue or pull request of a repo, as the rules read it */
 export type Open = {
@@ -93,6 +95,8 @@ export type TowerHost = {
   pin(issueId: string): void;
   /** set a single-select issue field (Priority) on an issue */
   setIssueField(issueId: string, fieldId: string, optionId: string): void;
+  /** post the project's status update */
+  statusUpdate(projectId: string, status: string, body: string): void;
 };
 
 /** a read that failed: the run stops before any write */
@@ -107,6 +111,7 @@ export const PROJECT_QUERY = `query TowerProject($owner: String!, $number: Int!,
   user(login: $owner) {
     projectV2(number: $number) {
       id title
+      statusUpdates(first: 1, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { status body } }
       fields(first: 50) { nodes { ... on ProjectV2FieldCommon { id name dataType } ... on ProjectV2SingleSelectField { options { id name } } } }
       items(first: 100, after: $endCursor) {
         pageInfo { hasNextPage endCursor }
@@ -126,6 +131,7 @@ export const PROJECT_QUERY = `query TowerProject($owner: String!, $number: Int!,
 
 type GqlProject = {
   id: string; title: string;
+  statusUpdates?: { nodes: { status: string | null; body: string | null }[] };
   fields: { nodes: ({ id?: string; name?: string; dataType?: string; options?: { id: string; name: string }[] })[] };
   items: { nodes: {
     id: string;
@@ -164,7 +170,8 @@ export function parseProject(pages: unknown): Project {
       values,
     });
   }
-  return { id: first.id, title: first.title, fields, items };
+  const st = first.statusUpdates?.nodes[0];
+  return { id: first.id, title: first.title, fields, items, ...(st ? { status: { status: st.status ?? '', body: st.body ?? '' } } : {}) };
 }
 
 type RestIssue = { number: number; node_id: string; title: string; labels: ({ name: string } | string)[]; type?: { name: string } | null; user?: { login: string } | null; created_at: string; pull_request?: unknown };
@@ -238,6 +245,10 @@ export const CLEAR_FIELD = `mutation TowerClearField($project: ID!, $item: ID!, 
 
 export const SET_ISSUE_FIELD = `mutation TowerSetIssueField($issue: ID!, $field: ID!, $option: ID!) {
   setIssueFieldValue(input: { issueId: $issue, issueFields: [{ fieldId: $field, singleSelectOptionId: $option }] }) { issue { number } }
+}`;
+
+export const STATUS_UPDATE = `mutation TowerStatusUpdate($project: ID!, $status: ProjectV2StatusUpdateStatus!, $body: String!) {
+  createProjectV2StatusUpdate(input: { projectId: $project, status: $status, body: $body }) { statusUpdate { id } }
 }`;
 
 export const PIN = `mutation TowerPin($id: ID!) { pinIssue(input: { issueId: $id }) { issue { id } } }`;
@@ -323,6 +334,9 @@ export function githubTower(run: Run = gh): TowerHost {
     },
     setIssueField(issueId, fieldId, optionId) {
       wrote(run(['api', 'graphql', '-f', `query=${SET_ISSUE_FIELD}`, '-f', `issue=${issueId}`, '-f', `field=${fieldId}`, '-f', `option=${optionId}`]), 'setting an issue field');
+    },
+    statusUpdate(projectId, status, body) {
+      wrote(run(['api', 'graphql', '-f', `query=${STATUS_UPDATE}`, '-f', `project=${projectId}`, '-f', `status=${status}`, '-f', `body=${body}`]), 'posting the status update');
     },
     pin(issueId) {
       wrote(run(['api', 'graphql', '-f', `query=${PIN}`, '-f', `id=${issueId}`]), 'pinning');

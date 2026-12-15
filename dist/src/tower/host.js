@@ -24,6 +24,7 @@ export const PROJECT_QUERY = `query TowerProject($owner: String!, $number: Int!,
   user(login: $owner) {
     projectV2(number: $number) {
       id title
+      statusUpdates(first: 1, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { status body } }
       fields(first: 50) { nodes { ... on ProjectV2FieldCommon { id name dataType } ... on ProjectV2SingleSelectField { options { id name } } } }
       items(first: 100, after: $endCursor) {
         pageInfo { hasNextPage endCursor }
@@ -78,7 +79,8 @@ export function parseProject(pages) {
                 values,
             });
         }
-    return { id: first.id, title: first.title, fields, items };
+    const st = first.statusUpdates?.nodes[0];
+    return { id: first.id, title: first.title, fields, items, ...(st ? { status: { status: st.status ?? '', body: st.body ?? '' } } : {}) };
 }
 /** a repo's open issues and pull requests (both from the issues list; reviewers from the pulls list) */
 export function parseOpen(repo, issuePages, pullPages) {
@@ -141,6 +143,9 @@ export const CLEAR_FIELD = `mutation TowerClearField($project: ID!, $item: ID!, 
 }`;
 export const SET_ISSUE_FIELD = `mutation TowerSetIssueField($issue: ID!, $field: ID!, $option: ID!) {
   setIssueFieldValue(input: { issueId: $issue, issueFields: [{ fieldId: $field, singleSelectOptionId: $option }] }) { issue { number } }
+}`;
+export const STATUS_UPDATE = `mutation TowerStatusUpdate($project: ID!, $status: ProjectV2StatusUpdateStatus!, $body: String!) {
+  createProjectV2StatusUpdate(input: { projectId: $project, status: $status, body: $body }) { statusUpdate { id } }
 }`;
 export const PIN = `mutation TowerPin($id: ID!) { pinIssue(input: { issueId: $id }) { issue { id } } }`;
 export const ADD_ITEM = `mutation TowerAddItem($project: ID!, $content: ID!) {
@@ -231,6 +236,9 @@ export function githubTower(run = gh) {
         },
         setIssueField(issueId, fieldId, optionId) {
             wrote(run(['api', 'graphql', '-f', `query=${SET_ISSUE_FIELD}`, '-f', `issue=${issueId}`, '-f', `field=${fieldId}`, '-f', `option=${optionId}`]), 'setting an issue field');
+        },
+        statusUpdate(projectId, status, body) {
+            wrote(run(['api', 'graphql', '-f', `query=${STATUS_UPDATE}`, '-f', `project=${projectId}`, '-f', `status=${status}`, '-f', `body=${body}`]), 'posting the status update');
         },
         pin(issueId) {
             wrote(run(['api', 'graphql', '-f', `query=${PIN}`, '-f', `id=${issueId}`]), 'pinning');

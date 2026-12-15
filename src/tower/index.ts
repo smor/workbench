@@ -12,6 +12,7 @@ import { apply, describe, type Rule, type Snapshot } from './plan.ts';
 import { follow } from './rules/follow.ts';
 import { nights } from './rules/nights.ts';
 import { red } from './rules/red.ts';
+import { status } from './rules/status.ts';
 import { readHistory } from './history.ts';
 
 export { describe, apply } from './plan.ts';
@@ -20,10 +21,11 @@ export * from './host.ts';
 export { follow, nextStep, NEXT_STEP, type NextStep } from './rules/follow.ts';
 export { nights, nightBody, MARK, BODY_START, BODY_END } from './rules/nights.ts';
 export { readHistory } from './history.ts';
+export { status, projectStatus, jobState } from './rules/status.ts';
 export { red, redTitle, redNames, nightMarker, FLOOD } from './rules/red.ts';
 
 /** the rules, in the order their changes are applied (each phase of .planning/ROADMAP.md adds one) */
-export const rules = (t: NonNullable<Config['tower']>): Rule[] => [follow(t.owner), nights, red];
+export const rules = (t: NonNullable<Config['tower']>): Rule[] => [follow(t.owner), nights, red, status];
 
 export function snapshot(host: TowerHost, tower: NonNullable<Config['tower']>, now: Date, timeZone: string): Snapshot {
   const project = host.project(tower.project.owner, tower.project.number);
