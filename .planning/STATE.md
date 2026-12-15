@@ -1,11 +1,11 @@
 # State
 
 **Milestone:** smor/workbench#12, phase 1 (`wb tower`)
-**Status:** phase 4 built (2026-12-15), in review
-**Current phase:** 4, A "Nuit rouge" issue per red test: built on `wb/tower-4-red` (04-01-SUMMARY.md). Phases 1 to 3
-are on main (#19, #20, #21); phase 3's first real run opened nurbs-ts#496, 507#60 and 507#61.
-**Next step:** the owner merges phase 4's PR; then phase 5 (status update, 07:00 schedule, README) on
-`wb/tower-5-status`. 507 writes its night line when smor/507#59 is done.
+**Status:** phase 5 built (2026-12-15), in review
+**Current phase:** 5, Status update and schedule: built on `wb/tower-5-status` (05-01-SUMMARY.md). Phases 1 to 3 are
+on main; phase 4 is PR #22.
+**Next step:** the owner merges #22 then phase 5's PR, and installs the 07:00 run (`pnpm wb schedule --install tower`);
+the next morning's check from the phone closes phase 1 of #12. Then step 5 bis, the `fix-conflicts` button.
 
 ## Open questions for the owner
 

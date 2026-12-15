@@ -72,7 +72,7 @@ const FIELDS = [
 const nodeId = (repo: string, n: number, kind: 'issue' | 'pull') => `${kind === 'issue' ? 'I' : 'PR'}_${repo.replace('/', '_')}_${n}`;
 
 /** the project's answer, as gh --paginate --slurp gives it: one page per `perPage` items (a draft item on page 1) */
-export function projectPages(items: FakeItem[], o: { title?: string; perPage?: number } = {}): unknown[] {
+export function projectPages(items: FakeItem[], o: { title?: string; perPage?: number; status?: { status: string; body: string } } = {}): unknown[] {
   const per = o.perPage ?? 100;
   const pages: unknown[] = [];
   for (let i = 0; i === 0 || i < items.length; i += per) {
@@ -80,6 +80,7 @@ export function projectPages(items: FakeItem[], o: { title?: string; perPage?: n
     const more = i + per < items.length;
     pages.push({ data: { user: { projectV2: {
       id: 'PVT_fake', title: o.title ?? 'Tour de contrôle',
+      statusUpdates: { nodes: o.status ? [o.status] : [] },
       fields: { nodes: [...FIELDS.map((f) => ({ id: f.id, name: f.name, dataType: f.dataType, ...(f.options ? { options: f.options.map((n) => ({ id: `O_${n}`, name: n })) } : {}) })), {}] },
       items: {
         pageInfo: { hasNextPage: more, endCursor: more ? `c${i + per}` : null },

@@ -23,7 +23,7 @@ Design: [smor/workbench: design](https://claude.ai/artifact/LsnYwuNGAVcA9ReNjSgt
 | `affected` (tests a change can reach) | PR 6 |
 | `status`: every repo's dirty trees, unpushed commits and pin drift | here (PR 7) |
 | landing through a PR, for a main that takes nothing without one | here (PR 8) |
-| `tower`: the control tower project follows the issues (#12, phase 1; plan in `.planning/`) | steps 1 to 4: reads, `--dry`, Prochain pas, one issue per night job, a Nuit rouge issue per red test |
+| `tower`: the control tower project follows the issues (#12, phase 1; plan in `.planning/`) | here: steps 1 to 5, run every morning at 07:00 |
 
 ## Use it in a repo
 
@@ -153,6 +153,28 @@ refuse under 8 GB, wait under 15 % free memory.
 | clean below | `governor.diskCleanGB` | `WB_DISK_CLEAN_GB` (`DISK_CLEAN_GB_507`) |
 | refuse below | `governor.diskRefuseGB` | `WB_DISK_REFUSE_GB` (`DISK_REFUSE_GB_507`) |
 | wait below (memory %) | `governor.memWaitPct` | `WB_MEM_WAIT_PCT` (`MEM_WAIT_PCT_507`) |
+
+## Control tower
+
+`wb tower` keeps one GitHub project (`tower.project`, "Tour de contrôle") in step with the issues and PRs of
+`tower.repos` and with the night jobs of `tower.nights`. It reads everything first, prints one line per change, then
+writes (`--dry` writes nothing). Exit 0: done; 1: a write failed (the others still ran); 2: a read failed, nothing
+written. Run it on demand from `~/dev/workbench` (`pnpm wb tower`), and every morning at 07:00 after the night jobs
+(`night` in workbench.json; `pnpm wb schedule --install tower` installs `local.workbench.tower`).
+
+What it writes:
+- **Every open issue and PR in the project, with its Prochain pas**, the first that applies: *Moi* (`needs-author`,
+  `where:owner`, an open PR that is not a draft, a review asked of the owner, Status In review), *Agent*
+  (`ready-for-agent`), *Autre dépôt* (`blocked`, `request`), *Nuit* (type Nightly, label `nightly`), else *Rien*.
+- **One pinned issue per night job** (type Nightly, label `nightly`, found by a marker in its body): Résultat (Vert,
+  Rouge, Pas tourné past 36 h), Dernière nuit, Tests, Échecs; its body holds the last 14 nights (text outside the
+  markers is kept); a comment when Résultat changes.
+- **A "Nuit rouge : ‹test›" issue per red test** of a night less than 36 h old: type Bug, Priority P0, Nuit; one
+  "Encore rouge" comment a night while open; more than 20 red tests: one issue for the job. The fix's PR closes it.
+- **The project's status update**: Off track when a job did not run or was red two nights running, At risk when one
+  was red, On track otherwise, with one line per job; posted only when it changes.
+
+It reads each job's history line (below, Night jobs): `{at, tip, green, tests, failures, redTests, red}`.
 
 ## Night jobs
 

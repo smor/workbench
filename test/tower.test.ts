@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { loadConfig, problems, type Tower } from '../src/config.ts';
-import { BODY_END, BODY_START, follow, githubTower, MARK, nights, nightMarker, red, redTitle, nextStep, nightBody, readHistory, tower, type Change, type Item, type Open, type Rule, type TowerHost } from '../src/tower/index.ts';
+import { BODY_END, BODY_START, follow, status, githubTower, MARK, nights, nightMarker, red, redTitle, nextStep, nightBody, readHistory, tower, type Change, type Item, type Open, type Rule, type TowerHost } from '../src/tower/index.ts';
 import { fakeGh, nightAnswers, projectPages, Raw, repoAnswers } from './fake-github.ts';
 import { tmp } from './helpers.ts';
 
@@ -474,7 +474,7 @@ describe('wb tower: a Nuit rouge issue per red test', () => {
       TowerProject: projectPages(nightIssues.map((i) => ({ repo: 'smor/a', number: i.number, values: { 'Prochain pas': 'Nuit', Résultat: 'Rouge', 'Dernière nuit': '2026-12-15', Tests: 40 } }))),
       ...repoAnswers('smor/a', nightIssues.map((i) => ({ number: i.number, labels: ['nightly'], type: 'Nightly' }))), ...repoAnswers('smor/b', []),
       ...nightAnswers('smor/a', { pinned: nightIssues.map((i) => i.number), issues: [...nightIssues, ...issues.map((i) => ({ ...i, body: i.body ?? '' }))], ...(o.priority !== false ? { priority: PRIORITY.options } : {}) }),
-      TowerAddItem: { data: { addProjectV2ItemById: { item: { id: 'PVTI_new' } } } }, TowerSetField: { data: {} }, TowerSetIssueField: { data: {} }, TowerClearField: { data: {} },
+      TowerAddItem: { data: { addProjectV2ItemById: { item: { id: 'PVTI_new' } } } }, TowerSetField: { data: {} }, TowerSetIssueField: { data: {} }, TowerClearField: { data: {} }, TowerStatusUpdate: { data: {} },
       'repos/smor/a/issues/9': {}, 'repos/smor/a/issues/31/comments': {}, 'repos/smor/a/issues/32/comments': {},
       'repos/smor/a/issues': () => { n += 1; return { number: n, node_id: `I_new${n}` }; },
     });
@@ -575,5 +575,56 @@ describe('wb tower: a Nuit rouge issue per red test', () => {
     assert.equal(code, 0, out.lines.join('\n'));
     assert.deepEqual(created(w), ['Nuit rouge : t/x.test.ts > A']);
     assert.equal(out.lines.filter((l) => l.includes('add to the project')).length, 1);
+  });
+});
+
+describe('wb tower: the project status update', () => {
+  const NOW = new Date('2026-12-15T07:00:00Z');
+  const ln = (at: string, green: boolean, failures: number | null = green ? 0 : 2) => JSON.stringify({ at, ref: 'main', tip: 'abc1234', green, minutes: 20, tests: 40, failures, redTests: [], red: [] });
+  function world(jobs: Record<string, string[]>, last?: { status: string; body: string }) {
+    const dir = tmp('wb-status-');
+    const t: Tower = { ...TOWER, nights: Object.entries(jobs).map(([job, lines]) => {
+      const history = join(dir, `${job}.jsonl`);
+      writeFileSync(history, lines.length ? `${lines.join('\n')}\n` : '');
+      return { repo: 'smor/a', job, history };
+    }) };
+    const gh = fakeGh({
+      TowerProject: projectPages([], last ? { status: last } : {}), ...repoAnswers('smor/a', []), ...repoAnswers('smor/b', []),
+      ...nightAnswers('smor/a', {}), TowerStatusUpdate: { data: { createProjectV2StatusUpdate: { statusUpdate: { id: 'S1' } } } },
+    });
+    const out = log();
+    const code = tower({ tower: t }, { host: githubTower(gh.run), log: out.log, now: NOW, timeZone: 'Europe/Paris', rules: [status] });
+    const posted = gh.writes.filter((w) => w.key === 'TowerStatusUpdate').map((w) => [w.args.find((a) => a.startsWith('status='))!.slice(7), w.args.find((a) => a.startsWith('body='))!.slice(5)]);
+    return { code, lines: out.lines, posted };
+  }
+  const n1 = '2026-12-14T02:30:00Z', n2 = '2026-12-15T02:30:00Z';
+
+  it('every job green: On track, the line names each job', () => {
+    assert.deepEqual(world({ nightly: [ln(n2, true)], shadow: [ln(n1, false), ln(n2, true)] }).posted, [['ON_TRACK', 'a nightly : vert · a shadow : vert']]);
+  });
+  it('one red last night: At risk, the red job first, with its failures', () => {
+    assert.deepEqual(world({ nightly: [ln(n2, true)], shadow: [ln(n1, true), ln(n2, false, 1)] }).posted, [['AT_RISK', 'a shadow : rouge (1 échec) · a nightly : vert']]);
+  });
+  it('red two nights running: Off track; a gap or a rerun the same night is not two nights', () => {
+    assert.deepEqual(world({ nightly: [ln(n1, false), ln(n2, false)] }).posted, [['OFF_TRACK', 'a nightly : rouge 2 nuits de suite (2 échecs)']]);
+    assert.deepEqual(world({ nightly: [ln('2026-11-29T02:30:00Z', false), ln(n2, false)] }).posted, [['AT_RISK', 'a nightly : rouge (2 échecs)']]);
+    assert.deepEqual(world({ nightly: [ln('2026-12-15T01:00:00Z', false), ln(n2, false)] }).posted, [['AT_RISK', 'a nightly : rouge (2 échecs)']]);
+  });
+  it('a line without failures (older wb nightly): its red files are counted', () => {
+    const line = JSON.stringify({ at: n2, ref: 'main', tip: 'abc1234', green: false, minutes: 20, files: 9, red: ['t/x.test.ts', 't/y.test.ts'] });
+    assert.deepEqual(world({ nightly: [line] }).posted, [['AT_RISK', 'a nightly : rouge (2 échecs)']]);
+  });
+  it('a job that did not run (no line, or one older than 36 h): Off track', () => {
+    assert.deepEqual(world({ nightly: [ln(n2, true)], shadow: [] }).posted, [['OFF_TRACK', 'a shadow : pas tourné · a nightly : vert']]);
+    assert.deepEqual(world({ nightly: [ln('2026-12-13T18:59:00Z', true)] }).posted, [['OFF_TRACK', 'a nightly : pas tourné']]);
+  });
+  it('the same status and line as the last update: nothing; a new line: posted', () => {
+    const same = world({ nightly: [ln(n2, true)] }, { status: 'ON_TRACK', body: 'a nightly : vert\n' });
+    assert.deepEqual([same.posted, same.lines], [[], ['Tour de contrôle: 0 items, 0 open in 2 repos, 0 changes']]);
+    const changed = world({ nightly: [ln(n2, false)] }, { status: 'ON_TRACK', body: 'a nightly : vert' });
+    assert.deepEqual(changed.lines.slice(1), ['  project status: AT_RISK "a nightly : rouge (2 échecs)"', '1 done']);
+  });
+  it('no night job: no status update', () => {
+    assert.deepEqual(world({}).posted, []);
   });
 });

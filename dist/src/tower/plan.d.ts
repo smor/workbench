@@ -6,6 +6,8 @@
  * created, so the changes after it (pin, add, fields) reach it.
  */
 import type { Night, Open, Project, TowerHost, Value } from './host.ts';
+/** a project status update's status (GitHub's enum) */
+export type Status = 'ON_TRACK' | 'AT_RISK' | 'OFF_TRACK';
 export type Change = {
     kind: 'add-item';
     content: string;
@@ -43,6 +45,10 @@ export type Change = {
 } | {
     kind: 'pin';
     content: string;
+} | {
+    kind: 'status-update';
+    status: Status;
+    body: string;
 } | {
     kind: 'set-issue-field';
     content: string;

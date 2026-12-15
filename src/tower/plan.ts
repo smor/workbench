@@ -7,6 +7,9 @@
  */
 import type { Night, Open, Project, TowerHost, Value } from './host.ts';
 
+/** a project status update's status (GitHub's enum) */
+export type Status = 'ON_TRACK' | 'AT_RISK' | 'OFF_TRACK';
+
 export type Change =
   | { kind: 'add-item'; content: string; contentId?: string }
   | { kind: 'set-field'; content: string; field: string; from?: Value; to: Value }
@@ -15,6 +18,7 @@ export type Change =
   | { kind: 'create-issue'; content: string; repo: string; title: string; body: string; labels: string[]; type?: string }
   | { kind: 'edit-issue'; content: string; body?: string; reopen?: boolean }
   | { kind: 'pin'; content: string }
+  | { kind: 'status-update'; status: Status; body: string }
   | { kind: 'set-issue-field'; content: string; field: string; fieldId: string; to: string; optionId: string }
   | { kind: 'comment'; content: string; body: string };
 
@@ -38,6 +42,7 @@ export function describe(c: Change): string {
     case 'create-issue': return `${c.repo}: open "${c.title}" (${[...c.labels, ...(c.type ? [`type ${c.type}`] : [])].join(', ')})`;
     case 'edit-issue': return `${c.content}: ${[c.reopen ? 'reopen' : '', c.body !== undefined ? 'rewrite its body' : ''].filter(Boolean).join(', ')}`;
     case 'pin': return `${c.content}: pin`;
+    case 'status-update': return `project status: ${c.status} "${c.body}"`;
     case 'set-issue-field': return `${c.content} ${c.field}: ${c.to}`;
     case 'comment': return `${c.content}: comment "${short(c.body)}"`;
   }
@@ -104,6 +109,7 @@ export function apply(host: TowerHost, project: Project, changes: Change[], know
           break;
         }
         case 'comment': { const { repo, number } = slug(real(c.content)); host.comment(repo, number, c.body); break; }
+        case 'status-update': host.statusUpdate(project.id, c.status, c.body); break;
         case 'set-issue-field': {
           const id = ids.get(real(c.content));
           if (!id) throw new Error('no such issue');

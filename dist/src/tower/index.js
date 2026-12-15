@@ -3,15 +3,17 @@ import { apply, describe } from "./plan.js";
 import { follow } from "./rules/follow.js";
 import { nights } from "./rules/nights.js";
 import { red } from "./rules/red.js";
+import { status } from "./rules/status.js";
 import { readHistory } from "./history.js";
 export { describe, apply } from "./plan.js";
 export * from "./host.js";
 export { follow, nextStep, NEXT_STEP } from "./rules/follow.js";
 export { nights, nightBody, MARK, BODY_START, BODY_END } from "./rules/nights.js";
 export { readHistory } from "./history.js";
+export { status, projectStatus, jobState } from "./rules/status.js";
 export { red, redTitle, redNames, nightMarker, FLOOD } from "./rules/red.js";
 /** the rules, in the order their changes are applied (each phase of .planning/ROADMAP.md adds one) */
-export const rules = (t) => [follow(t.owner), nights, red];
+export const rules = (t) => [follow(t.owner), nights, red, status];
 export function snapshot(host, tower, now, timeZone) {
     const project = host.project(tower.project.owner, tower.project.number);
     const open = tower.repos.flatMap((r) => host.openItems(r));

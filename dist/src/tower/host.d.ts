@@ -27,11 +27,17 @@ export type Item = {
     /** field name → value, for the fields that have one */
     values: Record<string, Value>;
 };
+/** the project's last status update */
+export type ProjectStatus = {
+    status: string;
+    body: string;
+};
 export type Project = {
     id: string;
     title: string;
     fields: Record<string, Field>;
     items: Item[];
+    status?: ProjectStatus;
 };
 /** an open issue or pull request of a repo, as the rules read it */
 export type Open = {
@@ -125,11 +131,13 @@ export type TowerHost = {
     pin(issueId: string): void;
     /** set a single-select issue field (Priority) on an issue */
     setIssueField(issueId: string, fieldId: string, optionId: string): void;
+    /** post the project's status update */
+    statusUpdate(projectId: string, status: string, body: string): void;
 };
 /** a read that failed: the run stops before any write */
 export declare class ReadError extends Error {
 }
-export declare const PROJECT_QUERY = "query TowerProject($owner: String!, $number: Int!, $endCursor: String) {\n  user(login: $owner) {\n    projectV2(number: $number) {\n      id title\n      fields(first: 50) { nodes { ... on ProjectV2FieldCommon { id name dataType } ... on ProjectV2SingleSelectField { options { id name } } } }\n      items(first: 100, after: $endCursor) {\n        pageInfo { hasNextPage endCursor }\n        nodes {\n          id\n          content { __typename ... on Issue { id number state repository { nameWithOwner } } ... on PullRequest { id number state repository { nameWithOwner } } }\n          fieldValues(first: 30) { nodes { __typename\n            ... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2FieldCommon { name } } }\n            ... on ProjectV2ItemFieldDateValue { date field { ... on ProjectV2FieldCommon { name } } }\n            ... on ProjectV2ItemFieldNumberValue { number field { ... on ProjectV2FieldCommon { name } } }\n            ... on ProjectV2ItemFieldTextValue { text field { ... on ProjectV2FieldCommon { name } } } } }\n        }\n      }\n    }\n  }\n}";
+export declare const PROJECT_QUERY = "query TowerProject($owner: String!, $number: Int!, $endCursor: String) {\n  user(login: $owner) {\n    projectV2(number: $number) {\n      id title\n      statusUpdates(first: 1, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { status body } }\n      fields(first: 50) { nodes { ... on ProjectV2FieldCommon { id name dataType } ... on ProjectV2SingleSelectField { options { id name } } } }\n      items(first: 100, after: $endCursor) {\n        pageInfo { hasNextPage endCursor }\n        nodes {\n          id\n          content { __typename ... on Issue { id number state repository { nameWithOwner } } ... on PullRequest { id number state repository { nameWithOwner } } }\n          fieldValues(first: 30) { nodes { __typename\n            ... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2FieldCommon { name } } }\n            ... on ProjectV2ItemFieldDateValue { date field { ... on ProjectV2FieldCommon { name } } }\n            ... on ProjectV2ItemFieldNumberValue { number field { ... on ProjectV2FieldCommon { name } } }\n            ... on ProjectV2ItemFieldTextValue { text field { ... on ProjectV2FieldCommon { name } } } } }\n        }\n      }\n    }\n  }\n}";
 /** the project's answer pages (gh --paginate --slurp) → Project; drafts and items without content are skipped */
 export declare function parseProject(pages: unknown): Project;
 /** a repo's open issues and pull requests (both from the issues list; reviewers from the pulls list) */
@@ -138,6 +146,7 @@ export declare const NIGHT_QUERY = "query TowerNights($owner: String!, $name: St
 export declare function parseNightRepo(j: unknown): NightRepo;
 export declare const CLEAR_FIELD = "mutation TowerClearField($project: ID!, $item: ID!, $field: ID!) {\n  clearProjectV2ItemFieldValue(input: { projectId: $project, itemId: $item, fieldId: $field }) { projectV2Item { id } }\n}";
 export declare const SET_ISSUE_FIELD = "mutation TowerSetIssueField($issue: ID!, $field: ID!, $option: ID!) {\n  setIssueFieldValue(input: { issueId: $issue, issueFields: [{ fieldId: $field, singleSelectOptionId: $option }] }) { issue { number } }\n}";
+export declare const STATUS_UPDATE = "mutation TowerStatusUpdate($project: ID!, $status: ProjectV2StatusUpdateStatus!, $body: String!) {\n  createProjectV2StatusUpdate(input: { projectId: $project, status: $status, body: $body }) { statusUpdate { id } }\n}";
 export declare const PIN = "mutation TowerPin($id: ID!) { pinIssue(input: { issueId: $id }) { issue { id } } }";
 export declare const ADD_ITEM = "mutation TowerAddItem($project: ID!, $content: ID!) {\n  addProjectV2ItemById(input: { projectId: $project, contentId: $content }) { item { id } }\n}";
 export declare const setFieldMutation: (fieldType: string) => string;
