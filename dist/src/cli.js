@@ -14,6 +14,7 @@
  *   wb nightly [--ref main] [--forks n] [--no-notify]   the full suite in its own worktree, reported, red notified
  *   wb sentinels [--offline] [--pull] [--hook] | done <id>   work waiting on another repo
  *   wb status [--offline] [--hook] [--strict]   every repo in the manifest: dirty, unpushed, behind, pin drift
+ *   wb tower [--dry]                            the control tower project follows the repos' issues (tower/)
  */
 import { spawn } from 'node:child_process';
 import { constants } from 'node:os';
@@ -30,6 +31,7 @@ import { nightly } from "./nightly.js";
 import { check, loadWaiting, markDone, report } from "./sentinels.js";
 import { resolve } from 'node:path';
 import { describeStatus, status } from "./status.js";
+import { tower } from "./tower/index.js";
 const USAGE = `usage: wb <load|run|clean|schedule|config> …
   wb load
   wb run [--heavy] [--label L] -- <cmd…>
@@ -43,7 +45,8 @@ const USAGE = `usage: wb <load|run|clean|schedule|config> …
   wb tree
   wb nightly [--ref main] [--forks n] [--no-notify]
   wb sentinels [--offline] [--pull] [--hook] | wb sentinels done <id>
-  wb status [--offline] [--hook] [--strict]`;
+  wb status [--offline] [--hook] [--strict]
+  wb tower [--dry]`;
 const LINE_USAGE = `usage:
   wb line [ls]
   wb line add <key…> [--kind k] [--title t] [--note n] [--top]
@@ -253,6 +256,15 @@ ${r.message ?? r.error ?? ''}`);
                     console.log(text);
             }
             return 0;
+        }
+        case 'tower': {
+            const { flags, pos } = parse(args);
+            const odd = [...Object.keys(flags).filter((f) => f !== 'dry').map((f) => `--${f}`), ...pos];
+            if (odd.length) {
+                console.error(`wb tower: unknown ${odd.join(' ')} (usage: wb tower [--dry])`);
+                return 2;
+            }
+            return tower(cfg, { dry: !!flags.dry });
         }
         case 'tree':
             console.log(L.worktreeTree(cwd));

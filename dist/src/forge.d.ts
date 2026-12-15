@@ -39,10 +39,15 @@ export type Forge = {
     /** close it unmerged, with a comment, and delete its branch */
     close(repo: string, n: number, branch: string, comment: string): void;
 };
-type Run = (args: string[]) => {
+export type Run = (args: string[]) => {
     status: number | null;
     stdout: string;
     stderr?: string;
 };
+export declare const gh: Run;
+/** the host's message out of a failed `gh api` call (its JSON body on stdout, or gh's own line on stderr) */
+export declare const why: (r: {
+    stdout: string;
+    stderr?: string;
+}) => string;
 export declare function github(run?: Run): Forge;
-export {};
