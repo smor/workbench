@@ -44,6 +44,7 @@ export declare function summarise(j: SuiteJson, wt: string): {
         s: number;
     }[];
     files: number;
+    tests: number;
 };
 export type NightlyOptions = {
     ref?: string;

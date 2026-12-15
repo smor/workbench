@@ -104,6 +104,30 @@ const shaped = (what, f) => {
         throw e instanceof ReadError ? e : new ReadError(`${what}: unexpected answer (${e instanceof Error ? e.message : String(e)})`);
     }
 };
+export const NIGHT_QUERY = `query TowerNights($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    label(name: "nightly") { id }
+    pinnedIssues(first: 10) { nodes { issue { number } } }
+    issues(first: 100, labels: ["nightly"], states: [OPEN, CLOSED], orderBy: { field: CREATED_AT, direction: ASC }) { nodes { number id state title body } }
+  }
+}`;
+export function parseNightRepo(j) {
+    const g = j;
+    if (g.errors?.length)
+        throw new ReadError(g.errors[0].message);
+    const r = g.data?.repository;
+    if (!r)
+        throw new ReadError('repository not found');
+    return {
+        label: r.label !== null,
+        pinned: r.pinnedIssues.nodes.map((n) => n.issue.number),
+        issues: r.issues.nodes.map((i) => ({ number: i.number, nodeId: i.id, state: i.state === 'CLOSED' ? 'closed' : 'open', title: i.title, body: i.body })),
+    };
+}
+export const CLEAR_FIELD = `mutation TowerClearField($project: ID!, $item: ID!, $field: ID!) {
+  clearProjectV2ItemFieldValue(input: { projectId: $project, itemId: $item, fieldId: $field }) { projectV2Item { id } }
+}`;
+export const PIN = `mutation TowerPin($id: ID!) { pinIssue(input: { issueId: $id }) { issue { id } } }`;
 export const ADD_ITEM = `mutation TowerAddItem($project: ID!, $content: ID!) {
   addProjectV2ItemById(input: { projectId: $project, contentId: $content }) { item { id } }
 }`;
@@ -146,6 +170,11 @@ export function githubTower(run = gh) {
             const p = json(run(['api', '--paginate', '--slurp', `repos/${repo}/pulls?state=open&per_page=100`]), `${repo} pulls`);
             return shaped(`${repo} issues`, () => parseOpen(repo, i, p));
         },
+        nightRepo(repo) {
+            const [owner, name] = repo.split('/');
+            const r = run(['api', 'graphql', '-f', `query=${NIGHT_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`]);
+            return shaped(`${repo} night issues`, () => parseNightRepo(json(r, `${repo} night issues`)));
+        },
         addItem(projectId, contentId) {
             const j = wrote(run(['api', 'graphql', '-f', `query=${ADD_ITEM}`, '-f', `project=${projectId}`, '-f', `content=${contentId}`]), 'adding an item');
             const id = j.data?.addProjectV2ItemById?.item?.id;
@@ -166,6 +195,27 @@ export function githubTower(run = gh) {
             // -F types a number (NUMBER is a Float); -f keeps a string a string
             const flag = field.type === 'NUMBER' ? '-F' : '-f';
             wrote(run(['api', 'graphql', '-f', `query=${setFieldMutation(field.type)}`, '-f', `project=${projectId}`, '-f', `item=${itemId}`, '-f', `field=${field.id}`, flag, `v=${v}`]), `setting ${field.name}`);
+        },
+        clearField(projectId, itemId, field) {
+            wrote(run(['api', 'graphql', '-f', `query=${CLEAR_FIELD}`, '-f', `project=${projectId}`, '-f', `item=${itemId}`, '-f', `field=${field.id}`]), `clearing ${field.name}`);
+        },
+        createLabel(repo, name, color, description) {
+            wrote(run(['api', '-X', 'POST', `repos/${repo}/labels`, '-f', `name=${name}`, '-f', `color=${color}`, '-f', `description=${description}`]), `creating the label ${name}`);
+        },
+        createIssue(repo, i) {
+            const j = wrote(run(['api', '-X', 'POST', `repos/${repo}/issues`, '-f', `title=${i.title}`, '-f', `body=${i.body}`, ...i.labels.flatMap((l) => ['-f', `labels[]=${l}`]), ...(i.type ? ['-f', `type=${i.type}`] : [])]), 'opening an issue');
+            if (!j.number || !j.node_id)
+                throw new Error('opening an issue: no number in the answer');
+            return { number: j.number, nodeId: j.node_id };
+        },
+        editIssue(repo, number, e) {
+            wrote(run(['api', '-X', 'PATCH', `repos/${repo}/issues/${number}`, ...(e.body !== undefined ? ['-f', `body=${e.body}`] : []), ...(e.state ? ['-f', `state=${e.state}`] : [])]), `editing #${number}`);
+        },
+        comment(repo, number, body) {
+            wrote(run(['api', '-X', 'POST', `repos/${repo}/issues/${number}/comments`, '-f', `body=${body}`]), `commenting #${number}`);
+        },
+        pin(issueId) {
+            wrote(run(['api', 'graphql', '-f', `query=${PIN}`, '-f', `id=${issueId}`]), 'pinning');
         },
     };
 }

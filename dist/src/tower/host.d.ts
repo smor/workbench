@@ -52,11 +52,66 @@ export type Open = {
     /** pull requests: a draft (still being built) */
     draft?: boolean;
 };
+/** one night as its job appends it to its history file (wb nightly's line; older lines lack the counts) */
+export type NightLine = {
+    at: string;
+    ref?: string;
+    tip: string | null;
+    green: boolean;
+    minutes: number | null;
+    files?: number | null;
+    red?: string[] | null;
+    tests?: number | null;
+    failures?: number | null;
+    redTests?: string[] | null;
+    report?: string;
+    error?: string;
+};
+/** an issue labelled `nightly`, open or closed */
+export type NightIssue = {
+    number: number;
+    nodeId: string;
+    state: 'open' | 'closed';
+    title: string;
+    body: string;
+};
+/** what a repo holds for its night jobs: whether the `nightly` label exists, its pinned issues, its nightly issues */
+export type NightRepo = {
+    label: boolean;
+    pinned: number[];
+    issues: NightIssue[];
+};
+/** a night job's state for the rules: its config, its last nights (oldest first), its repo's night issues */
+export type Night = {
+    repo: string;
+    job: string;
+    historyPath: string;
+    history: NightLine[];
+    at: NightRepo;
+};
 export type TowerHost = {
     project(owner: string, number: number): Project;
     openItems(repo: string): Open[];
+    nightRepo(repo: string): NightRepo;
     addItem(projectId: string, contentId: string): string;
     setField(projectId: string, itemId: string, field: Field, value: Value): void;
+    clearField(projectId: string, itemId: string, field: Field): void;
+    createLabel(repo: string, name: string, color: string, description: string): void;
+    createIssue(repo: string, i: {
+        title: string;
+        body: string;
+        labels: string[];
+        type?: string;
+    }): {
+        number: number;
+        nodeId: string;
+    };
+    editIssue(repo: string, number: number, e: {
+        body?: string;
+        state?: 'open';
+    }): void;
+    comment(repo: string, number: number, body: string): void;
+    pin(issueId: string): void;
 };
 /** a read that failed: the run stops before any write */
 export declare class ReadError extends Error {
@@ -66,6 +121,10 @@ export declare const PROJECT_QUERY = "query TowerProject($owner: String!, $numbe
 export declare function parseProject(pages: unknown): Project;
 /** a repo's open issues and pull requests (both from the issues list; reviewers from the pulls list) */
 export declare function parseOpen(repo: string, issuePages: unknown, pullPages: unknown): Open[];
+export declare const NIGHT_QUERY = "query TowerNights($owner: String!, $name: String!) {\n  repository(owner: $owner, name: $name) {\n    label(name: \"nightly\") { id }\n    pinnedIssues(first: 10) { nodes { issue { number } } }\n    issues(first: 100, labels: [\"nightly\"], states: [OPEN, CLOSED], orderBy: { field: CREATED_AT, direction: ASC }) { nodes { number id state title body } }\n  }\n}";
+export declare function parseNightRepo(j: unknown): NightRepo;
+export declare const CLEAR_FIELD = "mutation TowerClearField($project: ID!, $item: ID!, $field: ID!) {\n  clearProjectV2ItemFieldValue(input: { projectId: $project, itemId: $item, fieldId: $field }) { projectV2Item { id } }\n}";
+export declare const PIN = "mutation TowerPin($id: ID!) { pinIssue(input: { issueId: $id }) { issue { id } } }";
 export declare const ADD_ITEM = "mutation TowerAddItem($project: ID!, $content: ID!) {\n  addProjectV2ItemById(input: { projectId: $project, contentId: $content }) { item { id } }\n}";
 export declare const setFieldMutation: (fieldType: string) => string;
 export declare function githubTower(run?: Run): TowerHost;

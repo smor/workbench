@@ -1,11 +1,11 @@
 # State
 
 **Milestone:** smor/workbench#12, phase 1 (`wb tower`)
-**Status:** phase 2 built (2026-12-15), in review
-**Current phase:** 2, The project follows the issues: built on `wb/tower-2-follow` (02-01-SUMMARY.md). Phase 1 is on
-main once #19 merges (#16 merged into the plan's branch after the plan had landed).
-**Next step:** the owner answers question 4 and merges #19 then phase 2's PR; the first real `wb tower` run follows;
-then phase 3 on `wb/tower-3-nights`.
+**Status:** phase 3 built (2026-12-15), in review
+**Current phase:** 3, One issue per night job: built on `wb/tower-3-nights` (03-01-SUMMARY.md). Phases 1 and 2 are on
+main (#19, #20); phase 2's first real run made 205 changes, the second none.
+**Next step:** the owner merges phase 3's PR; its first real run opens the three night issues; then phase 4 on
+`wb/tower-4-red`. 507 writes its night line when smor/507#59 is done.
 
 ## Open questions for the owner
 

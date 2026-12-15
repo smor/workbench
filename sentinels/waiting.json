@@ -1,0 +1,13 @@
+{
+  "$comment": "Work workbench waits for in another repo (wb sentinels). The control tower's night issues need 507's two night jobs to append the shared history line.",
+  "upstream": { "path": "~/dev/507", "repo": "smor/507" },
+  "tasks": [
+    {
+      "id": "507-night-history",
+      "title": "507's nightly and shadow append the shared night history line (tests, failures, redTests)",
+      "watch": [{ "issue": "smor/507#59" }],
+      "check": "tail -1 ~/dev/507/.cache/nightly/history.jsonl | node -e 'const l=JSON.parse(require(\"fs\").readFileSync(0,\"utf8\")); process.exit(typeof l.green===\"boolean\"&&typeof l.tests===\"number\"&&typeof l.failures===\"number\"&&Array.isArray(l.redTests)?0:1)' && tail -1 ~/dev/507/.cache/shadow/history.jsonl | node -e 'const l=JSON.parse(require(\"fs\").readFileSync(0,\"utf8\")); process.exit(typeof l.green===\"boolean\"&&typeof l.tests===\"number\"&&typeof l.failures===\"number\"?0:1)'",
+      "prompt": "507 now writes the shared history line for both night jobs. Run `pnpm wb tower --dry` in ~/dev/workbench: the shadow night issue should leave \"Pas tourné\" and 507 nightly gain Tests and Échecs; then drop the note on shadow from .planning/STATE.md (question 1)."
+    }
+  ]
+}

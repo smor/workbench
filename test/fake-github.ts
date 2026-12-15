@@ -3,7 +3,8 @@
  * every write. Answers have the shape of real ones (recorded from project 3 and the repos on 2026-12-15) but invented
  * contents: smor/507 is private. A call with no answer fails the test, so a read is never silently empty.
  *
- * Keys: a GraphQL call by its operation name (`TowerProject`); a REST call by its endpoint
+ * Keys: a GraphQL call by its operation name (`TowerProject`), with `:owner/name` when it names a repo
+ * (`TowerNights:smor/a`); a REST call by its endpoint
  * (`repos/o/r/issues?state=open&per_page=100`). Reads are paginated by gh itself (`--paginate --slurp`), so one answer
  * holds every page.
  */
@@ -35,7 +36,9 @@ const arg = (args: string[], name: string) => args.map((a) => a.match(new RegExp
 function keyOf(args: string[]): string {
   if (args[1] === 'graphql') {
     const q = arg(args, 'query') ?? '';
-    return /^\s*(?:query|mutation)\s+(\w+)/.exec(q)?.[1] ?? '?';
+    const op = /^\s*(?:query|mutation)\s+(\w+)/.exec(q)?.[1] ?? '?';
+    const owner = arg(args, 'owner'), name = arg(args, 'name');
+    return owner && name ? `${op}:${owner}/${name}` : op;
   }
   return args.slice(1).find((a) => /^repos\/|^user|^orgs\//.test(a)) ?? '?';
 }
@@ -122,4 +125,15 @@ export function repoAnswers(repo: string, open: FakeOpen[]): Record<string, unkn
     [`repos/${repo}/issues?state=open&per_page=100`]: [issues],
     [`repos/${repo}/pulls?state=open&per_page=100`]: [pulls],
   };
+}
+
+export type FakeNightIssue = { number: number; state?: 'OPEN' | 'CLOSED'; title?: string; body: string };
+
+/** a repo's night issues, as the TowerNights query gives them */
+export function nightAnswers(repo: string, o: { label?: boolean; pinned?: number[]; issues?: FakeNightIssue[] } = {}): Record<string, unknown> {
+  return { [`TowerNights:${repo}`]: { data: { repository: {
+    label: o.label === false ? null : { id: 'LA_1' },
+    pinnedIssues: { nodes: (o.pinned ?? []).map((number) => ({ issue: { number } })) },
+    issues: { nodes: (o.issues ?? []).map((i) => ({ number: i.number, id: nodeId(repo, i.number, 'issue'), state: i.state ?? 'OPEN', title: i.title ?? `Item ${i.number}`, body: i.body })) },
+  } } } };
 }

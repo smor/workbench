@@ -86,7 +86,7 @@ export function suiteOf(raw: unknown): SuiteJson | undefined {
   return undefined;
 }
 
-export function summarise(j: SuiteJson, wt: string): { redFiles: string[]; redTests: string[]; slowest: { file: string; s: number }[]; files: number } {
+export function summarise(j: SuiteJson, wt: string): { redFiles: string[]; redTests: string[]; slowest: { file: string; s: number }[]; files: number; tests: number } {
   // a runner reports real paths: /private/var/… on macOS when the worktree was named through /var/…
   let real = wt;
   try { real = realpathSync(wt); } catch { /* gone: the names as given */ }
@@ -94,7 +94,8 @@ export function summarise(j: SuiteJson, wt: string): { redFiles: string[]; redTe
   const redFiles = j.testResults.filter((t) => t.status === 'failed').map((t) => rel(t.name)).sort();
   const redTests = j.testResults.flatMap((t) => t.assertionResults.filter((a) => a.status === 'failed').map((a) => `${rel(t.name)} > ${a.fullName}`));
   const slowest = j.testResults.map((t) => ({ file: rel(t.name), s: Math.round((t.endTime - t.startTime) / 1000) })).sort((a, b) => b.s - a.s).slice(0, 10);
-  return { redFiles, redTests, slowest, files: j.testResults.length };
+  const tests = j.testResults.reduce((n, t) => n + t.assertionResults.length, 0);
+  return { redFiles, redTests, slowest, files: j.testResults.length, tests };
 }
 
 export type NightlyOptions = { ref?: string; forks?: number; notify?: boolean; log?: (s: string) => void; send?: Send };
@@ -113,7 +114,7 @@ export async function nightly(cfg: Cfg, o: NightlyOptions = {}): Promise<number>
     const msg = (e instanceof Error ? e.message : String(e)).split('\n').slice(0, 20).join('\n');
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'latest.md'), [`# Nightly RED: ${ref} (the run itself failed)`, '', new Date().toISOString(), '', '```', msg, '```', ''].join('\n'));
-    appendFileSync(join(dir, 'history.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), ref, tip: null, green: false, minutes: null, files: null, red: null, error: msg.split('\n')[0] })}\n`);
+    appendFileSync(join(dir, 'history.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), ref, tip: null, green: false, minutes: null, files: null, red: null, tests: null, failures: null, redTests: null, error: msg.split('\n')[0] })}\n`);
     log(`nightly: RED, the run failed: ${msg.split('\n')[0]} · ${relative(cfg.root, join(dir, 'latest.md'))}`);
     if (o.notify !== false) await send(`${cfg.name} nightly RED on ${ref}: the run failed`, msg.split('\n')[0]!.slice(0, 200));
     return 1;
@@ -144,7 +145,7 @@ async function run(cfg: Cfg, o: NightlyOptions, ref: string, dir: string, log: (
     ...(s ? ['## Slowest files', '', ...s.slowest.map((x) => `- ${x.s} s ${x.file}`), ''] : []),
   ].join('\n');
   writeFileSync(join(dir, 'latest.md'), md);
-  appendFileSync(join(dir, 'history.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), ref, tip, green, minutes: Number(minutes.toFixed(1)), files: s?.files ?? null, red: s?.redFiles ?? null })}\n`);
+  appendFileSync(join(dir, 'history.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), ref, tip, green, minutes: Number(minutes.toFixed(1)), files: s?.files ?? null, red: s?.redFiles ?? null, tests: s?.tests ?? null, failures: !s ? null : s.redTests.length || (green ? 0 : s.redFiles.length || null), redTests: s ? s.redTests.slice(0, 50) : null, report: relative(cfg.root, join(dir, 'latest.md')) })}\n`);
   log(`nightly: ${green ? 'green' : `RED${s ? ` (${s.redFiles.length} files)` : ''}`} in ${minutes.toFixed(1)} min · ${relative(cfg.root, join(dir, 'latest.md'))}`);
   if (!green && o.notify !== false) await send(`${cfg.name} nightly RED on ${tip}`, s?.redFiles.length ? `${s.redFiles.length} file(s): ${s.redFiles.slice(0, 3).join(', ')}` : r.output.trim().split('\n').at(-1)?.slice(0, 200) ?? 'see the log');
   return status;
