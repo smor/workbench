@@ -1,8 +1,8 @@
 /**
  * What `wb tower` asks of GitHub, behind one port (`TowerHost`), so the rules never touch `gh` and the tests replay
  * answers (test/fake-github.ts). Reads: the project (GraphQL, its items paginated by 100) and each repo's open issues
- * and pull requests (REST). Writes are declared here and implemented in the phase that first needs each
- * (.planning/ROADMAP.md); until then they throw, so a rule can't write by accident.
+ * and pull requests (REST). Writes (GraphQL mutations) are added by the phase that first needs each
+ * (.planning/ROADMAP.md): adding an item and setting a field come with phase 2.
  *
  * The project is read as a user's project (`user(login).projectV2`): the repos' owner is a user today.
  */
@@ -83,14 +83,15 @@ export function parseProject(pages) {
 /** a repo's open issues and pull requests (both from the issues list; reviewers from the pulls list) */
 export function parseOpen(repo, issuePages, pullPages) {
     const issues = issuePages.flat();
-    const reviewers = new Map(pullPages.flat().map((p) => [p.number, (p.requested_reviewers ?? []).map((r) => r.login)]));
+    const pulls = new Map(pullPages.flat().map((p) => [p.number, p]));
     return issues.map((i) => {
         const kind = i.pull_request ? 'pull' : 'issue';
         return {
             content: `${repo}#${i.number}`, contentId: i.node_id, repo, number: i.number, kind, title: i.title,
             labels: i.labels.map((l) => (typeof l === 'string' ? l : l.name)),
             ...(kind === 'issue' && i.type?.name ? { type: i.type.name } : {}),
-            author: i.user?.login ?? '', created: i.created_at, reviewers: kind === 'pull' ? reviewers.get(i.number) ?? [] : [],
+            author: i.user?.login ?? '', created: i.created_at, reviewers: kind === 'pull' ? (pulls.get(i.number)?.requested_reviewers ?? []).map((r) => r.login) : [],
+            ...(kind === 'pull' ? { draft: pulls.get(i.number)?.draft === true } : {}),
         };
     });
 }
@@ -103,7 +104,37 @@ const shaped = (what, f) => {
         throw e instanceof ReadError ? e : new ReadError(`${what}: unexpected answer (${e instanceof Error ? e.message : String(e)})`);
     }
 };
-const notYet = (what) => () => { throw new Error(`wb tower: ${what} is not built yet`); };
+export const ADD_ITEM = `mutation TowerAddItem($project: ID!, $content: ID!) {
+  addProjectV2ItemById(input: { projectId: $project, contentId: $content }) { item { id } }
+}`;
+/** the value's GraphQL shape by the field's type: a single select's option id, a date, a number, a text */
+const VALUE = {
+    SINGLE_SELECT: { key: 'singleSelectOptionId', type: 'String!' },
+    DATE: { key: 'date', type: 'Date!' },
+    NUMBER: { key: 'number', type: 'Float!' },
+    TEXT: { key: 'text', type: 'String!' },
+};
+export const setFieldMutation = (fieldType) => {
+    const v = VALUE[fieldType];
+    if (!v)
+        throw new Error(`wb tower: can't set a ${fieldType} field`);
+    return `mutation TowerSetField($project: ID!, $item: ID!, $field: ID!, $v: ${v.type}) {
+  updateProjectV2ItemFieldValue(input: { projectId: $project, itemId: $item, fieldId: $field, value: { ${v.key}: $v } }) { projectV2Item { id } }
+}`;
+};
+/** a write's answer: its JSON, or an error with GitHub's message */
+const wrote = (r, what) => {
+    let j;
+    try {
+        j = JSON.parse(r.stdout);
+    }
+    catch { /* not JSON */ }
+    if (r.status !== 0 || j?.errors?.length)
+        throw new Error(`${what}: ${j?.errors?.[0]?.message ?? why(r)}`);
+    if (j === undefined)
+        throw new Error(`${what}: the answer is not JSON`);
+    return j;
+};
 export function githubTower(run = gh) {
     return {
         project(owner, number) {
@@ -115,7 +146,26 @@ export function githubTower(run = gh) {
             const p = json(run(['api', '--paginate', '--slurp', `repos/${repo}/pulls?state=open&per_page=100`]), `${repo} pulls`);
             return shaped(`${repo} issues`, () => parseOpen(repo, i, p));
         },
-        addItem: notYet('adding an item'),
-        setField: notYet('setting a field'),
+        addItem(projectId, contentId) {
+            const j = wrote(run(['api', 'graphql', '-f', `query=${ADD_ITEM}`, '-f', `project=${projectId}`, '-f', `content=${contentId}`]), 'adding an item');
+            const id = j.data?.addProjectV2ItemById?.item?.id;
+            if (!id)
+                throw new Error('adding an item: no item id in the answer');
+            return id;
+        },
+        setField(projectId, itemId, field, value) {
+            let v;
+            if (field.type === 'SINGLE_SELECT') {
+                const id = field.options[String(value)];
+                if (!id)
+                    throw new Error(`"${field.name}" has no option "${value}"`);
+                v = id;
+            }
+            else
+                v = String(value);
+            // -F types a number (NUMBER is a Float); -f keeps a string a string
+            const flag = field.type === 'NUMBER' ? '-F' : '-f';
+            wrote(run(['api', 'graphql', '-f', `query=${setFieldMutation(field.type)}`, '-f', `project=${projectId}`, '-f', `item=${itemId}`, '-f', `field=${field.id}`, flag, `v=${v}`]), `setting ${field.name}`);
+        },
     };
 }

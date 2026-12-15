@@ -4,8 +4,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { loadConfig, problems, type Tower } from '../src/config.ts';
-import { githubTower, tower, type Change, type Rule, type TowerHost } from '../src/tower/index.ts';
-import { fakeGh, projectPages, repoAnswers } from './fake-github.ts';
+import { githubTower, nextStep, tower, type Change, type Item, type Open, type Rule, type TowerHost } from '../src/tower/index.ts';
+import { fakeGh, projectPages, Raw, repoAnswers } from './fake-github.ts';
 import { tmp } from './helpers.ts';
 
 const TOWER: Tower = {
@@ -176,13 +176,133 @@ describe('wb tower: plan, then apply', () => {
     assert.equal(tower({ tower: TOWER }, { host: githubTower(gh.run), log: out.log }), 2);
     assert.deepEqual(out.lines, ['wb tower: could not read GitHub, nothing changed: project: not found']);
   });
-  it('no rule yet (phase 1): 0 changes; no tower section: exit 2', () => {
+  it('no rule: 0 changes; no tower section: exit 2', () => {
     const { host } = recording();
     const out = log();
-    assert.equal(tower({ tower: TOWER }, { host, log: out.log }), 0);
+    assert.equal(tower({ tower: TOWER }, { host, log: out.log, rules: [] }), 0);
     assert.deepEqual(out.lines, ['Tour de contrôle: 122 items, 3 open in 2 repos, 0 changes']);
     const o2 = log();
     assert.equal(tower({}, { log: o2.log }), 2);
     assert.deepEqual(o2.lines, ['wb tower: workbench.json has no tower section']);
+  });
+});
+
+/** an open issue or pull request as the repos' answers give it, and its project item when it has one */
+const open = (o: Partial<Open> & { number: number }): Open => ({ content: `smor/a#${o.number}`, contentId: `I_${o.number}`, repo: 'smor/a', kind: 'issue', title: 't', labels: [], author: 'smor', created: '2026-12-01T10:00:00Z', reviewers: [], ...o });
+const item = (values: Item['values']): Item => ({ itemId: 'PVTI_x', content: 'smor/a#1', contentId: 'I_1', kind: 'issue', state: 'open', values });
+
+describe('wb tower: Prochain pas', () => {
+  const cases: [string, Open, Item | undefined, string][] = [
+    ['needs-author', open({ number: 1, labels: ['needs-author'] }), undefined, 'Moi'],
+    ['where:owner', open({ number: 1, labels: ['where:owner'] }), undefined, 'Moi'],
+    ['a pull asking the owner for a review', open({ number: 1, kind: 'pull', reviewers: ['bot', 'smor'] }), undefined, 'Moi'],
+    ['a draft pull asking someone else', open({ number: 1, kind: 'pull', reviewers: ['bot'], draft: true }), undefined, 'Rien'],
+    ['a ready pull, no review asked (opened as the owner)', open({ number: 1, kind: 'pull', draft: false }), undefined, 'Moi'],
+    ['a draft pull', open({ number: 1, kind: 'pull', draft: true, labels: ['ready-for-agent'] }), undefined, 'Agent'],
+    ['Status In review', open({ number: 1 }), item({ Status: 'In review' }), 'Moi'],
+    ['Status In progress', open({ number: 1 }), item({ Status: 'In progress' }), 'Rien'],
+    ['ready-for-agent', open({ number: 1, labels: ['ready-for-agent', 'go'] }), undefined, 'Agent'],
+    ['blocked', open({ number: 1, labels: ['blocked'] }), undefined, 'Autre dépôt'],
+    ['request', open({ number: 1, labels: ['request'] }), undefined, 'Autre dépôt'],
+    ['type Nightly', open({ number: 1, type: 'Nightly' }), undefined, 'Nuit'],
+    ['label nightly', open({ number: 1, labels: ['nightly'] }), undefined, 'Nuit'],
+    ['nothing', open({ number: 1, labels: ['enhancement'], type: 'Task' }), undefined, 'Rien'],
+    ['needs-author + ready-for-agent', open({ number: 1, labels: ['ready-for-agent', 'needs-author'] }), undefined, 'Moi'],
+    ['ready-for-agent + blocked', open({ number: 1, labels: ['blocked', 'ready-for-agent'] }), undefined, 'Agent'],
+    ['nightly + needs-author', open({ number: 1, labels: ['nightly', 'needs-author'] }), undefined, 'Moi'],
+    ['request + nightly', open({ number: 1, labels: ['nightly', 'request'] }), undefined, 'Autre dépôt'],
+  ];
+  for (const [name, o, i, want] of cases) it(`${name} → ${want}`, () => assert.equal(nextStep(o, i, 'smor'), want));
+});
+
+describe('wb tower: the project follows the issues', () => {
+  /** a project and repos where: a#1 is Agent already, a#2 says Rien but asks for the owner, a#3 is not in the project,
+   * b#4 (closed in the project, other value) is left alone, c#5 belongs to a repo outside the tower */
+  function world(writes: Record<string, unknown> = {}) {
+    return fakeGh({
+      TowerProject: projectPages([
+        { repo: 'smor/a', number: 1, values: { 'Prochain pas': 'Agent' } },
+        { repo: 'smor/a', number: 2, values: { 'Prochain pas': 'Rien' } },
+        { repo: 'smor/b', number: 4, state: 'CLOSED', values: { 'Prochain pas': 'Moi' } },
+        { repo: 'smor/c', number: 5, values: { 'Prochain pas': 'Moi' } },
+      ]),
+      ...repoAnswers('smor/a', [{ number: 1, labels: ['ready-for-agent'] }, { number: 2, labels: ['needs-author'] }, { number: 3, kind: 'pull', reviewers: ['smor'] }]),
+      ...repoAnswers('smor/b', []),
+      TowerAddItem: { data: { addProjectV2ItemById: { item: { id: 'PVTI_new' } } } },
+      TowerSetField: { data: { updateProjectV2ItemFieldValue: { projectV2Item: { id: 'x' } } } },
+      ...writes,
+    });
+  }
+  it('adds what the project lacks and sets Prochain pas where it differs, nothing else', () => {
+    const gh = world();
+    const out = log();
+    assert.equal(tower({ tower: TOWER }, { host: githubTower(gh.run), log: out.log }), 0);
+    assert.deepEqual(out.lines, [
+      'Tour de contrôle: 4 items, 3 open in 2 repos, 3 changes',
+      '  smor/a#2 Prochain pas: Rien → Moi',
+      '  smor/a#3: add to the project',
+      '  smor/a#3 Prochain pas: — → Moi',
+      '3 done',
+    ]);
+    // the writes gh received: the item, then the option ids of the real field
+    const vars = (c: { args: string[] }) => c.args.filter((a) => /^(project|content|item|field|v)=/.test(a));
+    assert.deepEqual(gh.writes.map((w) => [w.key, ...vars(w)]), [
+      ['TowerSetField', 'project=PVT_fake', 'item=PVTI_smor_a_2', 'field=F_next', 'v=O_Moi'],
+      ['TowerAddItem', 'project=PVT_fake', 'content=PR_smor_a_3'],
+      ['TowerSetField', 'project=PVT_fake', 'item=PVTI_new', 'field=F_next', 'v=O_Moi'],
+    ]);
+  });
+  it('a second run on the project as the first left it changes nothing', () => {
+    const gh = fakeGh({
+      TowerProject: projectPages([
+        { repo: 'smor/a', number: 1, values: { 'Prochain pas': 'Agent' } },
+        { repo: 'smor/a', number: 2, values: { 'Prochain pas': 'Moi' } },
+        { repo: 'smor/a', number: 3, kind: 'pull', values: { 'Prochain pas': 'Moi' } },
+      ]),
+      ...repoAnswers('smor/a', [{ number: 1, labels: ['ready-for-agent'] }, { number: 2, labels: ['needs-author'] }, { number: 3, kind: 'pull', reviewers: ['smor'] }]),
+      ...repoAnswers('smor/b', []),
+    });
+    const out = log();
+    assert.equal(tower({ tower: TOWER }, { host: githubTower(gh.run), log: out.log }), 0);
+    assert.deepEqual(out.lines, ['Tour de contrôle: 3 items, 3 open in 2 repos, 0 changes']);
+    assert.deepEqual(gh.writes, []);
+  });
+  it('--dry with the real rules: the same lines, no write', () => {
+    const gh = world();
+    const out = log();
+    assert.equal(tower({ tower: TOWER }, { dry: true, host: githubTower(gh.run), log: out.log }), 0);
+    assert.equal(out.lines[0], 'Tour de contrôle: 4 items, 3 open in 2 repos, 3 changes (dry run: nothing written)');
+    assert.equal(out.lines.length, 4);
+    assert.deepEqual(gh.writes, []);
+  });
+  it('GitHub refusing a write, in each shape gh gives: reported with its message, the others still made, exit 1', () => {
+    const graphqlError = (m: string) => JSON.stringify({ data: null, errors: [{ type: 'FORBIDDEN', message: m }] });
+    for (const [answer, why] of [
+      [new Error('Resource not accessible by integration'), 'Resource not accessible by integration'],
+      [new Raw(1, graphqlError('Could not resolve to a node')), 'Could not resolve to a node'],
+      [new Raw(0, graphqlError('Field is not writable')), 'Field is not writable'],
+      [new Raw(0, 'oops'), 'the answer is not JSON'],
+    ] as const) {
+      const gh = world({ TowerAddItem: answer });
+      const out = log();
+      assert.equal(tower({ tower: TOWER }, { host: githubTower(gh.run), log: out.log }), 1, why);
+      assert.ok(out.lines.includes(`  FAILED smor/a#3: add to the project: adding an item: ${why}`), why);
+      assert.ok(out.lines.includes('  FAILED smor/a#3 Prochain pas: — → Moi: not in the project'), why);
+      assert.equal(out.lines.at(-1), '1 done, 2 failed', why);
+    }
+  });
+  it('a field is written with its type: an option id, a number typed by -F, a date and a text as strings', () => {
+    const gh = world();
+    const host = githubTower(gh.run);
+    const f = (type: string) => ({ id: `F_${type}`, name: type, type, options: type === 'SINGLE_SELECT' ? { Vert: 'O_Vert' } : {} });
+    host.setField('P', 'I', f('SINGLE_SELECT'), 'Vert');
+    host.setField('P', 'I', f('NUMBER'), 12);
+    host.setField('P', 'I', f('DATE'), '2026-12-15');
+    host.setField('P', 'I', f('TEXT'), 'x');
+    assert.deepEqual(gh.writes.map((w) => { const i = w.args.findIndex((a) => a.startsWith('v=')); return [w.args[i - 1], w.args[i], /value: \{ (\w+): \$v \}/.exec(w.args.find((a) => a.startsWith('query='))!)?.[1]]; }), [
+      ['-f', 'v=O_Vert', 'singleSelectOptionId'], ['-F', 'v=12', 'number'], ['-f', 'v=2026-12-15', 'date'], ['-f', 'v=x', 'text'],
+    ]);
+    assert.throws(() => host.setField('P', 'I', f('ITERATION'), 'x'), /can't set a ITERATION field/);
+    assert.throws(() => host.setField('P', 'I', f('SINGLE_SELECT'), 'Bleu'), /has no option "Bleu"/);
   });
 });

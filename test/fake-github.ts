@@ -21,10 +21,14 @@ export function fakeGh(answers: Record<string, unknown>): { run: Run; calls: Cal
     if (!(key in answers)) throw new Error(`fake GitHub: no answer for ${key}`);
     const a = answers[key];
     if (a instanceof Error) return { status: 1, stdout: JSON.stringify({ message: a.message }), stderr: '' };
+    if (a instanceof Raw) return { status: a.status, stdout: a.stdout, stderr: '' };
     return { status: 0, stdout: JSON.stringify(a), stderr: '' };
   };
   return { run, calls, writes };
 }
+
+/** an answer given as is: an exit status and the raw output (GraphQL errors, output that is not JSON) */
+export class Raw { readonly status: number; readonly stdout: string; constructor(status: number, stdout: string) { this.status = status; this.stdout = stdout; } }
 
 const arg = (args: string[], name: string) => args.map((a) => a.match(new RegExp(`^${name}=([\\s\\S]*)$`))?.[1]).find((x) => x !== undefined);
 
@@ -99,7 +103,7 @@ export function projectPages(items: FakeItem[], o: { title?: string; perPage?: n
   return pages;
 }
 
-export type FakeOpen = { number: number; kind?: 'issue' | 'pull'; labels?: string[]; type?: string; author?: string; created?: string; reviewers?: string[] };
+export type FakeOpen = { number: number; kind?: 'issue' | 'pull'; labels?: string[]; type?: string; author?: string; created?: string; reviewers?: string[]; draft?: boolean };
 
 /** a repo's open issues and pulls, as `repos/<repo>/issues` and `repos/<repo>/pulls` (slurped) give them */
 export function repoAnswers(repo: string, open: FakeOpen[]): Record<string, unknown> {
@@ -113,7 +117,7 @@ export function repoAnswers(repo: string, open: FakeOpen[]): Record<string, unkn
       ...(kind === 'pull' ? { pull_request: { url: `https://api.github.com/repos/${repo}/pulls/${o.number}` } } : {}),
     };
   });
-  const pulls = open.filter((o) => o.kind === 'pull').map((o) => ({ number: o.number, requested_reviewers: (o.reviewers ?? []).map((login) => ({ login })) }));
+  const pulls = open.filter((o) => o.kind === 'pull').map((o) => ({ number: o.number, draft: o.draft ?? false, requested_reviewers: (o.reviewers ?? []).map((login) => ({ login })) }));
   return {
     [`repos/${repo}/issues?state=open&per_page=100`]: [issues],
     [`repos/${repo}/pulls?state=open&per_page=100`]: [pulls],
