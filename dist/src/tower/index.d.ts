@@ -1,6 +1,6 @@
 /**
  * `wb tower [--dry]`: GitHub project 3 ("Tour de contrôle") follows the issues of the repos in workbench.json's
- * `tower` (smor/workbench#12, phase 1; the plan is .planning/). It reads a snapshot (the project and every open issue
+ * `tower` (smor/workbench#12, phase 1, built in the steps of .planning/ROADMAP.md). It reads a snapshot (the project and every open issue
  * and pull request), runs the rules over it, prints one line per change, and applies them unless `--dry`.
  *
  * Exit codes: 0 when every change was made (or --dry); 1 when a write failed (the others were still made); 2 when a
@@ -12,8 +12,9 @@ import { type Rule, type Snapshot } from './plan.ts';
 export { describe, apply } from './plan.ts';
 export type { Change, Rule, Snapshot } from './plan.ts';
 export * from './host.ts';
+export { follow, nextStep, NEXT_STEP, type NextStep } from './rules/follow.ts';
 /** the rules, in the order their changes are applied (each phase of .planning/ROADMAP.md adds one) */
-export declare const RULES: Rule[];
+export declare const rules: (t: NonNullable<Config["tower"]>) => Rule[];
 export declare function snapshot(host: TowerHost, tower: NonNullable<Config['tower']>, now: Date): Snapshot;
 export type TowerOptions = {
     dry?: boolean;

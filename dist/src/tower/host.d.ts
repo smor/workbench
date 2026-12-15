@@ -1,8 +1,8 @@
 /**
  * What `wb tower` asks of GitHub, behind one port (`TowerHost`), so the rules never touch `gh` and the tests replay
  * answers (test/fake-github.ts). Reads: the project (GraphQL, its items paginated by 100) and each repo's open issues
- * and pull requests (REST). Writes are declared here and implemented in the phase that first needs each
- * (.planning/ROADMAP.md); until then they throw, so a rule can't write by accident.
+ * and pull requests (REST). Writes (GraphQL mutations) are added by the phase that first needs each
+ * (.planning/ROADMAP.md): adding an item and setting a field come with phase 2.
  *
  * The project is read as a user's project (`user(login).projectV2`): the repos' owner is a user today.
  */
@@ -49,6 +49,8 @@ export type Open = {
     created: string;
     /** pull requests: the logins asked for a review */
     reviewers: string[];
+    /** pull requests: a draft (still being built) */
+    draft?: boolean;
 };
 export type TowerHost = {
     project(owner: string, number: number): Project;
@@ -64,4 +66,6 @@ export declare const PROJECT_QUERY = "query TowerProject($owner: String!, $numbe
 export declare function parseProject(pages: unknown): Project;
 /** a repo's open issues and pull requests (both from the issues list; reviewers from the pulls list) */
 export declare function parseOpen(repo: string, issuePages: unknown, pullPages: unknown): Open[];
+export declare const ADD_ITEM = "mutation TowerAddItem($project: ID!, $content: ID!) {\n  addProjectV2ItemById(input: { projectId: $project, contentId: $content }) { item { id } }\n}";
+export declare const setFieldMutation: (fieldType: string) => string;
 export declare function githubTower(run?: Run): TowerHost;

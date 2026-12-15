@@ -1,6 +1,6 @@
 /**
  * `wb tower [--dry]`: GitHub project 3 ("Tour de contrôle") follows the issues of the repos in workbench.json's
- * `tower` (smor/workbench#12, phase 1; the plan is .planning/). It reads a snapshot (the project and every open issue
+ * `tower` (smor/workbench#12, phase 1, built in the steps of .planning/ROADMAP.md). It reads a snapshot (the project and every open issue
  * and pull request), runs the rules over it, prints one line per change, and applies them unless `--dry`.
  *
  * Exit codes: 0 when every change was made (or --dry); 1 when a write failed (the others were still made); 2 when a
@@ -9,13 +9,15 @@
 import type { Config } from '../config.ts';
 import { githubTower, ReadError, type TowerHost } from './host.ts';
 import { apply, describe, type Rule, type Snapshot } from './plan.ts';
+import { follow } from './rules/follow.ts';
 
 export { describe, apply } from './plan.ts';
 export type { Change, Rule, Snapshot } from './plan.ts';
 export * from './host.ts';
+export { follow, nextStep, NEXT_STEP, type NextStep } from './rules/follow.ts';
 
 /** the rules, in the order their changes are applied (each phase of .planning/ROADMAP.md adds one) */
-export const RULES: Rule[] = [];
+export const rules = (t: NonNullable<Config['tower']>): Rule[] => [follow(t.owner)];
 
 export function snapshot(host: TowerHost, tower: NonNullable<Config['tower']>, now: Date): Snapshot {
   const project = host.project(tower.project.owner, tower.project.number);
@@ -37,7 +39,7 @@ export function tower(cfg: Pick<Config, 'tower'>, o: TowerOptions = {}): number 
     log(`wb tower: could not read GitHub, nothing changed: ${e.message}`);
     return 2;
   }
-  const changes = (o.rules ?? RULES).flatMap((r) => r(s));
+  const changes = (o.rules ?? rules(cfg.tower)).flatMap((r) => r(s));
   log(`${s.project.title}: ${s.project.items.length} items, ${s.open.length} open in ${cfg.tower.repos.length} repos, ${changes.length} change${changes.length === 1 ? '' : 's'}${o.dry ? ' (dry run: nothing written)' : ''}`);
   for (const c of changes) log(`  ${describe(c)}`);
   if (o.dry || !changes.length) return 0;
