@@ -48,12 +48,43 @@ export type Open = {
   draft?: boolean;
 };
 
+/** one night as its job appends it to its history file (wb nightly's line; older lines lack the counts) */
+export type NightLine = {
+  at: string;
+  ref?: string;
+  tip: string | null;
+  green: boolean;
+  minutes: number | null;
+  files?: number | null;
+  red?: string[] | null;
+  tests?: number | null;
+  failures?: number | null;
+  redTests?: string[] | null;
+  report?: string;
+  error?: string;
+};
+
+/** an issue labelled `nightly`, open or closed */
+export type NightIssue = { number: number; nodeId: string; state: 'open' | 'closed'; title: string; body: string };
+
+/** what a repo holds for its night jobs: whether the `nightly` label exists, its pinned issues, its nightly issues */
+export type NightRepo = { label: boolean; pinned: number[]; issues: NightIssue[] };
+
+/** a night job's state for the rules: its config, its last nights (oldest first), its repo's night issues */
+export type Night = { repo: string; job: string; historyPath: string; history: NightLine[]; at: NightRepo };
+
 export type TowerHost = {
   project(owner: string, number: number): Project;
   openItems(repo: string): Open[];
-  // writes, implemented by the phases that use them
+  nightRepo(repo: string): NightRepo;
   addItem(projectId: string, contentId: string): string;
   setField(projectId: string, itemId: string, field: Field, value: Value): void;
+  clearField(projectId: string, itemId: string, field: Field): void;
+  createLabel(repo: string, name: string, color: string, description: string): void;
+  createIssue(repo: string, i: { title: string; body: string; labels: string[]; type?: string }): { number: number; nodeId: string };
+  editIssue(repo: string, number: number, e: { body?: string; state?: 'open' }): void;
+  comment(repo: string, number: number, body: string): void;
+  pin(issueId: string): void;
 };
 
 /** a read that failed: the run stops before any write */
@@ -152,6 +183,34 @@ const shaped = <T>(what: string, f: () => T): T => {
   try { return f(); } catch (e) { throw e instanceof ReadError ? e : new ReadError(`${what}: unexpected answer (${e instanceof Error ? e.message : String(e)})`); }
 };
 
+export const NIGHT_QUERY = `query TowerNights($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    label(name: "nightly") { id }
+    pinnedIssues(first: 10) { nodes { issue { number } } }
+    issues(first: 100, labels: ["nightly"], states: [OPEN, CLOSED], orderBy: { field: CREATED_AT, direction: ASC }) { nodes { number id state title body } }
+  }
+}`;
+
+type GqlNights = { data?: { repository?: { label: { id: string } | null; pinnedIssues: { nodes: { issue: { number: number } }[] }; issues: { nodes: { number: number; id: string; state: string; title: string; body: string }[] } } | null }; errors?: { message: string }[] };
+
+export function parseNightRepo(j: unknown): NightRepo {
+  const g = j as GqlNights;
+  if (g.errors?.length) throw new ReadError(g.errors[0]!.message);
+  const r = g.data?.repository;
+  if (!r) throw new ReadError('repository not found');
+  return {
+    label: r.label !== null,
+    pinned: r.pinnedIssues.nodes.map((n) => n.issue.number),
+    issues: r.issues.nodes.map((i) => ({ number: i.number, nodeId: i.id, state: i.state === 'CLOSED' ? 'closed' : 'open', title: i.title, body: i.body })),
+  };
+}
+
+export const CLEAR_FIELD = `mutation TowerClearField($project: ID!, $item: ID!, $field: ID!) {
+  clearProjectV2ItemFieldValue(input: { projectId: $project, itemId: $item, fieldId: $field }) { projectV2Item { id } }
+}`;
+
+export const PIN = `mutation TowerPin($id: ID!) { pinIssue(input: { issueId: $id }) { issue { id } } }`;
+
 export const ADD_ITEM = `mutation TowerAddItem($project: ID!, $content: ID!) {
   addProjectV2ItemById(input: { projectId: $project, contentId: $content }) { item { id } }
 }`;
@@ -192,6 +251,11 @@ export function githubTower(run: Run = gh): TowerHost {
       const p = json(run(['api', '--paginate', '--slurp', `repos/${repo}/pulls?state=open&per_page=100`]), `${repo} pulls`);
       return shaped(`${repo} issues`, () => parseOpen(repo, i, p));
     },
+    nightRepo(repo) {
+      const [owner, name] = repo.split('/');
+      const r = run(['api', 'graphql', '-f', `query=${NIGHT_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`]);
+      return shaped(`${repo} night issues`, () => parseNightRepo(json(r, `${repo} night issues`)));
+    },
     addItem(projectId, contentId) {
       const j = wrote(run(['api', 'graphql', '-f', `query=${ADD_ITEM}`, '-f', `project=${projectId}`, '-f', `content=${contentId}`]), 'adding an item') as { data?: { addProjectV2ItemById?: { item?: { id?: string } } } };
       const id = j.data?.addProjectV2ItemById?.item?.id;
@@ -208,6 +272,26 @@ export function githubTower(run: Run = gh): TowerHost {
       // -F types a number (NUMBER is a Float); -f keeps a string a string
       const flag = field.type === 'NUMBER' ? '-F' : '-f';
       wrote(run(['api', 'graphql', '-f', `query=${setFieldMutation(field.type)}`, '-f', `project=${projectId}`, '-f', `item=${itemId}`, '-f', `field=${field.id}`, flag, `v=${v}`]), `setting ${field.name}`);
+    },
+    clearField(projectId, itemId, field) {
+      wrote(run(['api', 'graphql', '-f', `query=${CLEAR_FIELD}`, '-f', `project=${projectId}`, '-f', `item=${itemId}`, '-f', `field=${field.id}`]), `clearing ${field.name}`);
+    },
+    createLabel(repo, name, color, description) {
+      wrote(run(['api', '-X', 'POST', `repos/${repo}/labels`, '-f', `name=${name}`, '-f', `color=${color}`, '-f', `description=${description}`]), `creating the label ${name}`);
+    },
+    createIssue(repo, i) {
+      const j = wrote(run(['api', '-X', 'POST', `repos/${repo}/issues`, '-f', `title=${i.title}`, '-f', `body=${i.body}`, ...i.labels.flatMap((l) => ['-f', `labels[]=${l}`]), ...(i.type ? ['-f', `type=${i.type}`] : [])]), 'opening an issue') as { number?: number; node_id?: string };
+      if (!j.number || !j.node_id) throw new Error('opening an issue: no number in the answer');
+      return { number: j.number, nodeId: j.node_id };
+    },
+    editIssue(repo, number, e) {
+      wrote(run(['api', '-X', 'PATCH', `repos/${repo}/issues/${number}`, ...(e.body !== undefined ? ['-f', `body=${e.body}`] : []), ...(e.state ? ['-f', `state=${e.state}`] : [])]), `editing #${number}`);
+    },
+    comment(repo, number, body) {
+      wrote(run(['api', '-X', 'POST', `repos/${repo}/issues/${number}/comments`, '-f', `body=${body}`]), `commenting #${number}`);
+    },
+    pin(issueId) {
+      wrote(run(['api', 'graphql', '-f', `query=${PIN}`, '-f', `id=${issueId}`]), 'pinning');
     },
   };
 }

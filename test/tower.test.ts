@@ -4,15 +4,15 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { loadConfig, problems, type Tower } from '../src/config.ts';
-import { githubTower, nextStep, tower, type Change, type Item, type Open, type Rule, type TowerHost } from '../src/tower/index.ts';
-import { fakeGh, projectPages, Raw, repoAnswers } from './fake-github.ts';
+import { BODY_END, BODY_START, githubTower, MARK, nextStep, nightBody, readHistory, tower, type Change, type Item, type Open, type Rule, type TowerHost } from '../src/tower/index.ts';
+import { fakeGh, nightAnswers, projectPages, Raw, repoAnswers } from './fake-github.ts';
 import { tmp } from './helpers.ts';
 
 const TOWER: Tower = {
   repos: ['smor/a', 'smor/b'],
   project: { owner: 'smor', number: 3 },
   owner: 'smor',
-  nights: [{ repo: 'smor/a', job: 'nightly', history: '/x/history.jsonl' }],
+  nights: [],
 };
 
 /** a fake GitHub with project items over two pages and open issues and pulls in two repos */
@@ -304,5 +304,159 @@ describe('wb tower: the project follows the issues', () => {
     ]);
     assert.throws(() => host.setField('P', 'I', f('ITERATION'), 'x'), /can't set a ITERATION field/);
     assert.throws(() => host.setField('P', 'I', f('SINGLE_SELECT'), 'Bleu'), /has no option "Bleu"/);
+  });
+});
+
+describe('wb tower: one issue per night job', () => {
+  const NOW = new Date('2026-12-15T07:00:00Z');
+  const line = (at: string, green: boolean, more: Record<string, unknown> = {}) => JSON.stringify({ at, ref: 'main', tip: 'abc1234', green, minutes: 25.1, files: 3, red: green ? [] : ['t/x.test.ts'], tests: 40, failures: green ? 0 : 2, redTests: green ? [] : ['t/x.test.ts > a', 't/x.test.ts > b'], ...more });
+  /** a tower with one night job in smor/a whose history holds `lines` */
+  function setup(lines: string[]) {
+    const dir = tmp('wb-night-');
+    const history = join(dir, 'history.jsonl');
+    if (lines.length) writeFileSync(history, `${lines.join('\n')}\n`);
+    const t: Tower = { ...TOWER, nights: [{ repo: 'smor/a', job: 'nightly', history }] };
+    return { t, history };
+  }
+  const writes = {
+    TowerAddItem: { data: { addProjectV2ItemById: { item: { id: 'PVTI_new' } } } },
+    TowerSetField: { data: {} },
+    TowerPin: { data: {} },
+    TowerClearField: { data: {} },
+    'repos/smor/a/issues': { number: 50, node_id: 'I_new50' },
+    'repos/smor/a/labels': { id: 1 },
+  };
+  const world = (night: Parameters<typeof nightAnswers>[1], items: Parameters<typeof projectPages>[0] = [], open: Parameters<typeof repoAnswers>[1] = []) => fakeGh({
+    TowerProject: projectPages(items), ...repoAnswers('smor/a', open), ...repoAnswers('smor/b', []), ...nightAnswers('smor/a', night), ...writes,
+  });
+  const run = (t: Tower, gh: ReturnType<typeof fakeGh>, dry = false) => { const out = log(); const code = tower({ tower: t }, { host: githubTower(gh.run), log: out.log, now: NOW, timeZone: 'Europe/Paris', dry }); return { code, lines: out.lines }; };
+  const args = (w: { key: string; args: string[] }) => [w.key, ...w.args.filter((a) => /^(id|item|field|v|content|title|labels\[\]|type|state|name)=/.test(a))];
+
+  it('reads the history: the last 14 nights, oldest first; a missing file, a torn line and a line without a date skipped', () => {
+    const { history } = setup([...Array.from({ length: 16 }, (_, i) => line(`2026-11-${String(i + 10).padStart(2, '0')}T02:00:00Z`, true)), '{"at":"nope","green":true}', '{"at":"2026-12-']);
+    const h = readHistory(history);
+    assert.equal(h.length, 14);
+    assert.equal(h[0]?.at, '2026-11-12T02:00:00Z');
+    assert.equal(h.at(-1)?.at, '2026-11-25T02:00:00Z');
+    assert.deepEqual(readHistory('/no/such/history.jsonl'), []);
+  });
+
+  it('no issue yet: the label, the issue (type Nightly), pinned, in the project as Nuit, its fields; --dry writes nothing', () => {
+    const { t } = setup([line('2026-12-14T02:30:00Z', true), line('2026-12-15T02:30:00Z', false)]);
+    const dry = world({ label: false });
+    const d = run(t, dry, true);
+    assert.deepEqual(d.lines.slice(1), [
+      '  smor/a: create the label nightly',
+      '  smor/a: open "Nuit : nightly (a)" (nightly, type Nightly)',
+      '  smor/a night nightly: pin',
+      '  smor/a night nightly: add to the project',
+      '  smor/a night nightly Prochain pas: — → Nuit',
+      '  smor/a night nightly Résultat: — → Rouge',
+      '  smor/a night nightly Dernière nuit: — → 2026-12-15',
+      '  smor/a night nightly Tests: — → 40',
+      '  smor/a night nightly Échecs: — → 2',
+    ]);
+    assert.deepEqual(dry.writes, []);
+    const gh = world({ label: false });
+    const r = run(t, gh);
+    assert.equal(r.code, 0, r.lines.join('\n'));
+    assert.deepEqual(gh.writes.map(args), [
+      ['repos/smor/a/labels', 'name=nightly'],
+      ['repos/smor/a/issues', 'title=Nuit : nightly (a)', 'labels[]=nightly', 'type=Nightly'],
+      ['TowerPin', 'id=I_new50'],
+      ['TowerAddItem', 'content=I_new50'],
+      ['TowerSetField', 'item=PVTI_new', 'field=F_next', 'v=O_Nuit'],
+      ['TowerSetField', 'item=PVTI_new', 'field=F_result', 'v=O_Rouge'],
+      ['TowerSetField', 'item=PVTI_new', 'field=F_night', 'v=2026-12-15'],
+      ['TowerSetField', 'item=PVTI_new', 'field=F_tests', 'v=40'],
+      ['TowerSetField', 'item=PVTI_new', 'field=F_fails', 'v=2'],
+    ]);
+    const body = gh.writes[1]!.args.find((a) => a.startsWith('body='))!;
+    assert.ok(body.startsWith(`body=${MARK('nightly')}\n${BODY_START}`));
+    assert.match(body, /\| 2026-12-15 \| \[abc1234\]\(https:\/\/github\.com\/smor\/a\/commit\/abc1234\) \| 🔴 Rouge \| 40 \| 2 \| 25\.1 min \|/);
+    assert.ok(body.indexOf('2026-12-15') < body.indexOf('2026-12-14'), 'newest first');
+  });
+
+  it('the second run, on what the first made, changes nothing', () => {
+    const { t, history } = setup([line('2026-12-14T02:30:00Z', true), line('2026-12-15T02:30:00Z', false)]);
+    const body = `${MARK('nightly')}\n${nightBody({ repo: 'smor/a', job: 'nightly', historyPath: history, history: readHistory(history), at: { label: true, pinned: [], issues: [] } }, 'Europe/Paris')}`;
+    const gh = world({ pinned: [50], issues: [{ number: 50, body }] }, [{ repo: 'smor/a', number: 50, values: { 'Prochain pas': 'Nuit', Résultat: 'Rouge', 'Dernière nuit': '2026-12-15', Tests: 40, Échecs: 2 } }], [{ number: 50, labels: ['nightly'], type: 'Nightly' }]);
+    const r = run(t, gh);
+    assert.deepEqual(r.lines, ['Tour de contrôle: 1 items, 1 open in 2 repos, 0 changes']);
+    assert.deepEqual(gh.writes, []);
+  });
+
+  /** the issue as a previous run left it, with Résultat `before`, and the history now `lines` */
+  function existing(before: string, lines: string[], o: { state?: 'OPEN' | 'CLOSED'; body?: string } = {}) {
+    const { t, history } = setup(lines);
+    const body = o.body ?? `${MARK('nightly')}\n${BODY_START}\nold\n${BODY_END}`;
+    const gh = world({ pinned: [50], issues: [{ number: 50, body, ...(o.state ? { state: o.state } : {}) }] }, [{ repo: 'smor/a', number: 50, values: { 'Prochain pas': 'Nuit', Résultat: before } }], [{ number: 50, labels: ['nightly'] }]);
+    return { r: run(t, gh), gh, history };
+  }
+  const comments = (gh: ReturnType<typeof fakeGh>) => gh.writes.filter((w) => w.key === 'repos/smor/a/issues/50/comments').map((w) => w.args.find((a) => a.startsWith('body='))!.slice(5));
+
+  it('a comment only when the colour changes', () => {
+    assert.deepEqual(comments(existing('Vert', [line('2026-12-15T02:30:00Z', false)]).gh), ['🔴 Rouge la nuit du 2026-12-15 (abc1234) : 2 échecs.']);
+    assert.deepEqual(comments(existing('Rouge', [line('2026-12-15T02:30:00Z', false)]).gh), []);
+    assert.deepEqual(comments(existing('Rouge', [line('2026-12-15T02:30:00Z', true)]).gh), ['🟢 Vert la nuit du 2026-12-15 (abc1234).']);
+    assert.deepEqual(comments(existing('Vert', [line('2026-12-13T18:59:00Z', true)]).gh), ['⚪ Pas tourné : la dernière nuit date du 2026-12-13, il y a plus de 36 h.']);
+  });
+
+  it('Pas tourné past 36 h, not before', () => {
+    const at = (ms: number) => new Date(NOW.getTime() - ms).toISOString();
+    const res = (lines: string[]) => existing('Vert', lines).gh.writes.filter((w) => w.args.includes('field=F_result')).map((w) => w.args.find((a) => a.startsWith('v='))!);
+    assert.deepEqual(res([line(at(36 * 3600_000 + 60_000), true)]), ['v=O_Pas tourné']);
+    assert.deepEqual(res([line(at(36 * 3600_000 - 60_000), true)]), []); // still Vert, as the project says
+    assert.deepEqual(res([]), ['v=O_Pas tourné']);
+  });
+
+  it('a closed night issue is reopened; the owner\'s text outside the markers is kept', () => {
+    const { gh } = existing('Vert', [line('2026-12-15T02:30:00Z', true)], { state: 'CLOSED', body: `Notes du propriétaire.\n\n${MARK('nightly')}\n${BODY_START}\nold\n${BODY_END}\n\nFin.` });
+    const edit = gh.writes.find((w) => w.key === 'repos/smor/a/issues/50')!;
+    assert.ok(edit.args.includes('state=open'));
+    const body = edit.args.find((a) => a.startsWith('body='))!.slice(5);
+    assert.ok(body.startsWith(`Notes du propriétaire.\n\n${MARK('nightly')}\n${BODY_START}\nLe job de nuit`));
+    assert.ok(body.endsWith(`${BODY_END}\n\nFin.`));
+    assert.ok(!body.includes('\nold\n'));
+  });
+
+  it('a line without counts (an older nightly) leaves Tests and Échecs alone', () => {
+    const { gh } = existing('Vert', [JSON.stringify({ at: '2026-12-15T02:30:00Z', ref: 'main', tip: 'abc1234', green: true, minutes: 20, files: 3, red: [] })]);
+    assert.deepEqual(gh.writes.filter((w) => w.key === 'TowerSetField').map((w) => w.args.find((a) => a.startsWith('field='))), ['field=F_night']);
+  });
+
+  it('a night whose run failed before its suite empties Tests and Échecs (no stale count under a red)', () => {
+    const { t } = setup([line('2026-12-15T02:30:00Z', false, { tip: null, tests: null, failures: null, redTests: null, error: 'setup failed' })]);
+    const gh = world({ pinned: [50], issues: [{ number: 50, body: `${MARK('nightly')}\n${BODY_START}\n${BODY_END}` }] }, [{ repo: 'smor/a', number: 50, values: { 'Prochain pas': 'Nuit', Résultat: 'Vert', 'Dernière nuit': '2026-12-14', Tests: 40, Échecs: 0 } }], [{ number: 50, labels: ['nightly'] }]);
+    const r = run(t, gh);
+    assert.ok(r.lines.includes('  smor/a#50 Tests: 40 → —'));
+    assert.ok(r.lines.includes('  smor/a#50 Échecs: 0 → —'));
+    assert.deepEqual(gh.writes.filter((w) => w.key === 'TowerClearField').map((w) => w.args.find((a) => a.startsWith('field='))), ['field=F_tests', 'field=F_fails']);
+    assert.deepEqual(comments(gh), ['🔴 Rouge la nuit du 2026-12-15 : setup failed.']);
+  });
+
+  it('an open night issue missing from the project is added once (by the follow rule), as Nuit', () => {
+    const { t } = setup([line('2026-12-15T02:30:00Z', true)]);
+    const gh = world({ pinned: [50], issues: [{ number: 50, body: `${MARK('nightly')}` }] }, [], [{ number: 50, labels: ['nightly'], type: 'Nightly' }]);
+    const r = run(t, gh, true);
+    assert.equal(r.lines.filter((l) => l === '  smor/a#50: add to the project').length, 1);
+    assert.equal(r.lines.filter((l) => l.startsWith('  smor/a#50 Prochain pas')).length, 1);
+  });
+
+  it('an issue GitHub refuses to open: what follows on it says so', () => {
+    const { t } = setup([line('2026-12-15T02:30:00Z', true)]);
+    const gh = fakeGh({ TowerProject: projectPages([]), ...repoAnswers('smor/a', []), ...repoAnswers('smor/b', []), ...nightAnswers('smor/a', {}), 'repos/smor/a/issues': new Error('Issues are disabled') });
+    const r = run(t, gh);
+    assert.equal(r.code, 1);
+    assert.ok(r.lines.includes('  FAILED smor/a: open "Nuit : nightly (a)" (nightly, type Nightly): opening an issue: Issues are disabled'));
+    assert.deepEqual(r.lines.filter((l) => l.includes('FAILED smor/a night nightly')).map((l) => l.split(': ').at(-1)), Array(7).fill('the issue was not opened'));
+  });
+
+  it('two jobs in a repo without the label: the label created once', () => {
+    const { t } = setup([]);
+    const t2: Tower = { ...t, nights: [...t.nights, { repo: 'smor/a', job: 'shadow', history: '/no/such/history.jsonl' }] };
+    const r = run(t2, world({ label: false }), true);
+    assert.equal(r.lines.filter((l) => l.includes('create the label')).length, 1);
+    assert.ok(r.lines.includes('  smor/a night shadow Résultat: — → Pas tourné'));
   });
 });

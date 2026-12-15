@@ -10,22 +10,28 @@ import type { Config } from '../config.ts';
 import { githubTower, ReadError, type TowerHost } from './host.ts';
 import { apply, describe, type Rule, type Snapshot } from './plan.ts';
 import { follow } from './rules/follow.ts';
+import { nights } from './rules/nights.ts';
+import { readHistory } from './history.ts';
 
 export { describe, apply } from './plan.ts';
 export type { Change, Rule, Snapshot } from './plan.ts';
 export * from './host.ts';
 export { follow, nextStep, NEXT_STEP, type NextStep } from './rules/follow.ts';
+export { nights, nightBody, MARK, BODY_START, BODY_END } from './rules/nights.ts';
+export { readHistory } from './history.ts';
 
 /** the rules, in the order their changes are applied (each phase of .planning/ROADMAP.md adds one) */
-export const rules = (t: NonNullable<Config['tower']>): Rule[] => [follow(t.owner)];
+export const rules = (t: NonNullable<Config['tower']>): Rule[] => [follow(t.owner), nights];
 
-export function snapshot(host: TowerHost, tower: NonNullable<Config['tower']>, now: Date): Snapshot {
+export function snapshot(host: TowerHost, tower: NonNullable<Config['tower']>, now: Date, timeZone: string): Snapshot {
   const project = host.project(tower.project.owner, tower.project.number);
   const open = tower.repos.flatMap((r) => host.openItems(r));
-  return { project, open, now };
+  const repos = new Map([...new Set(tower.nights.map((n) => n.repo))].map((r) => [r, host.nightRepo(r)]));
+  const nights = tower.nights.map((n) => ({ repo: n.repo, job: n.job, historyPath: n.history, history: readHistory(n.history), at: repos.get(n.repo)! }));
+  return { project, open, nights, now, timeZone };
 }
 
-export type TowerOptions = { dry?: boolean; now?: Date; host?: TowerHost; log?: (s: string) => void; rules?: Rule[] };
+export type TowerOptions = { dry?: boolean; now?: Date; timeZone?: string; host?: TowerHost; log?: (s: string) => void; rules?: Rule[] };
 
 export function tower(cfg: Pick<Config, 'tower'>, o: TowerOptions = {}): number {
   const log = o.log ?? console.log;
@@ -33,7 +39,7 @@ export function tower(cfg: Pick<Config, 'tower'>, o: TowerOptions = {}): number 
   const host = o.host ?? githubTower();
   let s: Snapshot;
   try {
-    s = snapshot(host, cfg.tower, o.now ?? new Date());
+    s = snapshot(host, cfg.tower, o.now ?? new Date(), o.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
   } catch (e) {
     if (!(e instanceof ReadError)) throw e;
     log(`wb tower: could not read GitHub, nothing changed: ${e.message}`);
@@ -43,7 +49,7 @@ export function tower(cfg: Pick<Config, 'tower'>, o: TowerOptions = {}): number 
   log(`${s.project.title}: ${s.project.items.length} items, ${s.open.length} open in ${cfg.tower.repos.length} repos, ${changes.length} change${changes.length === 1 ? '' : 's'}${o.dry ? ' (dry run: nothing written)' : ''}`);
   for (const c of changes) log(`  ${describe(c)}`);
   if (o.dry || !changes.length) return 0;
-  const r = apply(host, s.project, changes);
+  const r = apply(host, s.project, changes, [...s.open, ...s.nights.flatMap((n) => n.at.issues.map((i) => ({ content: `${n.repo}#${i.number}`, contentId: i.nodeId })))]);
   for (const f of r.failed) log(`  FAILED ${describe(f.change)}: ${f.error}`);
   log(`${r.done} done${r.failed.length ? `, ${r.failed.length} failed` : ''}`);
   return r.failed.length ? 1 : 0;

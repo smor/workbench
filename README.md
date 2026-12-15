@@ -23,7 +23,7 @@ Design: [smor/workbench: design](https://claude.ai/artifact/LsnYwuNGAVcA9ReNjSgt
 | `affected` (tests a change can reach) | PR 6 |
 | `status`: every repo's dirty trees, unpushed commits and pin drift | here (PR 7) |
 | landing through a PR, for a main that takes nothing without one | here (PR 8) |
-| `tower`: the control tower project follows the issues (#12, phase 1; plan in `.planning/`) | step 1 here: reads, `--dry` |
+| `tower`: the control tower project follows the issues (#12, phase 1; plan in `.planning/`) | steps 1 to 3: reads, `--dry`, Prochain pas, one issue per night job |
 
 ## Use it in a repo
 
@@ -160,7 +160,7 @@ refuse under 8 GB, wait under 15 % free memory.
 `{forks}` (half the cores) and `{report}` (a path for a vitest, jest or mocha JSON report) filled in. Pass or fail is
 the suite's exit code; the report only names the red tests and the slowest files, so a suite with none still works
 (`latest.md` then holds the end of its log). With mocha: `mocha --reporter json --reporter-option output={report}`. The report goes to
-`.cache/workbench/nightly/` (`latest.md`, `history.jsonl`, the log). Red, or a run that failed before the suite, is
+`.cache/workbench/nightly/` (`latest.md`, `history.jsonl`, the log). Each night appends one line to `history.jsonl`: `{at, ref, tip, green, minutes, files, red, tests, failures, redTests, report}` (`red` the red files, `redTests` the first 50 red tests); `wb tower` reads it. Red, or a run that failed before the suite, is
 pushed to `notify.ntfy` (and a macOS notification on the Mac); green is silent. Add it to `night` to run it every
 night: `{ "job": "nightly", "at": "03:30" }`.
 
