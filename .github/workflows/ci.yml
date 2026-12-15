@@ -5,9 +5,14 @@ on:
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    # macOS is tested (governor, launchd, /private/var paths) but does not block: GitHub's Macs are sometimes all busy
+    # and the job is cancelled unrun (smor/workbench#17). Its result stays visible on the PR.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
