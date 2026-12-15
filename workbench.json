@@ -1,0 +1,14 @@
+{
+  "$comment": "workbench's own settings. tower: the control tower (smor/workbench#12, phase 1; .planning/). The shadow history line does not exist yet (.planning/STATE.md, question 1).",
+  "name": "workbench",
+  "tower": {
+    "repos": ["smor/nurbs-ts", "smor/507", "smor/workbench"],
+    "project": { "owner": "smor", "number": 3 },
+    "owner": "smor",
+    "nights": [
+      { "repo": "smor/nurbs-ts", "job": "nightly", "history": "~/dev/nurbs-ts/.cache/workbench/nightly/history.jsonl" },
+      { "repo": "smor/507", "job": "nightly", "history": "~/dev/507/.cache/nightly/history.jsonl" },
+      { "repo": "smor/507", "job": "shadow", "history": "~/dev/507/.cache/shadow/history.jsonl" }
+    ]
+  }
+}

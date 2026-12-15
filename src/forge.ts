@@ -24,11 +24,11 @@ export type Forge = {
   close(repo: string, n: number, branch: string, comment: string): void;
 };
 
-type Run = (args: string[]) => { status: number | null; stdout: string; stderr?: string };
-const gh: Run = (args) => { const r = spawnSync('gh', args, { encoding: 'utf8', timeout: 60_000, maxBuffer: 64 << 20 }); return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' }; };
+export type Run = (args: string[]) => { status: number | null; stdout: string; stderr?: string };
+export const gh: Run = (args) => { const r = spawnSync('gh', args, { encoding: 'utf8', timeout: 60_000, maxBuffer: 64 << 20 }); return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' }; };
 
 /** the host's message out of a failed `gh api` call (its JSON body on stdout, or gh's own line on stderr) */
-const why = (r: { stdout: string; stderr?: string }) => {
+export const why = (r: { stdout: string; stderr?: string }) => {
   try { const j = JSON.parse(r.stdout) as { message?: string }; if (j.message) return j.message; } catch { /* not JSON */ }
   return `${r.stderr ?? ''}${r.stdout}`.trim().split('\n').at(-1)?.replace(/^gh: /, '') || 'gh failed';
 };

@@ -4,9 +4,9 @@
  * merge --auto` for auto-merge), conditional on `gh` being installed and signed in.
  */
 import { spawnSync } from 'node:child_process';
-const gh = (args) => { const r = spawnSync('gh', args, { encoding: 'utf8', timeout: 60_000, maxBuffer: 64 << 20 }); return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' }; };
+export const gh = (args) => { const r = spawnSync('gh', args, { encoding: 'utf8', timeout: 60_000, maxBuffer: 64 << 20 }); return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' }; };
 /** the host's message out of a failed `gh api` call (its JSON body on stdout, or gh's own line on stderr) */
-const why = (r) => {
+export const why = (r) => {
     try {
         const j = JSON.parse(r.stdout);
         if (j.message)
