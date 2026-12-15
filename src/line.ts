@@ -21,7 +21,7 @@
  * Ported from 507's line.ts and the `line` part of its main.ts (with #35's `line built`). What was 507's own (the
  * catalogue's titles, the "before" pictures, the ledger rows, which folders a model owns) is config or a hook.
  */
-import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { commitJob } from './commit.ts';
 import type { Agents, Config } from './config.ts';
@@ -136,6 +136,29 @@ const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catc
 const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 /**
+ * Remove a lock whose owner `dead` is gone, under a second exclusive file, so that two processes that both read the
+ * same dead pid can't both remove it: the second would remove the first one's live lock (smor/workbench#14). Under
+ * the takeover file the lock is read again and removed only if it still holds `dead`. A takeover file left by a
+ * process that died in it is stale after 10 s.
+ */
+function takeOver(lock: string, dead: number): void {
+  const t = `${lock}.takeover`;
+  try {
+    closeSync(openSync(t, 'wx'));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+    try { if (Date.now() - statSync(t).mtimeMs > 10_000) rmSync(t, { force: true }); } catch { /* gone */ }
+    sleep(20);
+    return;
+  }
+  try {
+    let pid = NaN;
+    try { pid = Number(readFileSync(lock, 'utf8').trim() || NaN); } catch { return; }
+    if (pid === dead) rmSync(lock, { force: true });
+  } finally { rmSync(t, { force: true }); }
+}
+
+/**
  * Run `fn` holding the queue's lock (`<queue>.lock`, created exclusively, holding the owner's pid; a lock whose pid is
  * gone is stale and taken over): two `line` commands at once never lose each other's change.
  */
@@ -153,7 +176,7 @@ export async function withLineLock<T>(cfg: Pick<Config, 'root' | 'line'>, fn: ()
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
       let pid = NaN;
       try { pid = Number(readFileSync(lock, 'utf8').trim() || NaN); } catch { continue; }
-      if (Number.isFinite(pid) && !alive(pid)) { rmSync(lock, { force: true }); continue; }
+      if (Number.isFinite(pid) && !alive(pid)) { takeOver(lock, pid); continue; }
       if (Date.now() > until) throw new Error(`the line's queue is locked by pid ${pid} (${lock}): wait for it, or remove the lock if that process is gone`);
       sleep(100);
     }
