@@ -11,6 +11,8 @@
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { loadConfig } from "../config.js";
+import * as L from "../line.js";
 import { ref } from "./queue.js";
 export const zsh = (dir, command, o = {}) => {
     // a login shell, for the PATH the owner's tools are on; /bin/sh where there is no zsh (a Linux box, CI)
@@ -32,6 +34,15 @@ export function takenComment(c, machine, at, timeZone) {
         'Retirer `go` le met en pause à sa prochaine étape ; le remettre le reprend.',
     ].join('\n');
 }
+const wasParked = (dir, key) => {
+    try {
+        const j = [...L.loadLine(loadConfig(dir)).jobs].reverse().find((x) => x.key === key);
+        return j?.stage === 'parked' && !j.question?.startsWith('PR ');
+    }
+    catch {
+        return false;
+    }
+};
 export function take(c, o) {
     const where = o.dispatch.repos[c.repo];
     if (!where)
@@ -54,8 +65,10 @@ export function take(c, o) {
     const r = (o.shell ?? zsh)(where.dir, lineAdd(c, where.wb));
     if (r.status !== 0)
         return undo(`line add in ${where.dir}: ${(r.stderr || r.stdout).trim().split('\n').at(-1) || `exit ${r.status}`}`);
+    // a job parked by a pause or a failure, whose labels are back: the same job resumes (drive.ts re-queues it)
+    const again = wasParked(where.dir, jobKey(c));
     try {
-        o.host.comment(c.repo, c.number, takenComment(c, o.dispatch.machine, o.now, o.timeZone));
+        o.host.comment(c.repo, c.number, again ? `Repris par \`wb dispatch\` sur ${o.dispatch.machine} : le job \`${jobKey(c)}\` repart là où il s'était arrêté.` : takenComment(c, o.dispatch.machine, o.now, o.timeZone));
     }
     catch (e) {
         return undo(msg(e));

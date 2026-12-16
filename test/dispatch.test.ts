@@ -8,7 +8,7 @@ import { loadLine, saveLine } from '../src/line.ts';
 import { tmp } from './helpers.ts';
 import { describe, it } from 'node:test';
 import type { Tower } from '../src/config.ts';
-import { checkCommand, dispatch, drive, githubDispatch, labelledBy, lineAdd, prBranch, queue, resumable, sq, takenComment, verdictOf, zsh, type AgentRun, type Candidate, type Shell } from '../src/dispatch/index.ts';
+import { checkCommand, dispatch, drive, githubDispatch, labelledBy, lineAdd, prBranch, queue, resumable, sq, steered, take, takenComment, verdictOf, zsh, type AgentRun, type Candidate, type Shell } from '../src/dispatch/index.ts';
 import { dispatchAnswers, fakeGh, Raw, type FakeCandidate } from './fake-github.ts';
 
 const TOWER: Tower = { repos: ['smor/a', 'smor/b'], project: { owner: 'smor', number: 3 }, owner: 'smor', nights: [] };
@@ -173,7 +173,7 @@ describe('wb dispatch --take, with the real wb line', () => {
 
 describe('wb dispatch: driving a taken job to its PR', () => {
   // a real repo with a bare origin, a real line and lanes; fake agents; gh faked by the shell
-  async function world(o: { reviews?: string[]; builderOk?: boolean; research?: boolean; check?: string; before?: (root: string) => void; throws?: boolean } = {}) {
+  async function world(o: { reviews?: string[]; builderOk?: boolean; research?: boolean; check?: string; before?: (root: string) => void; throws?: boolean; pauseAfterBuild?: boolean } = {}) {
     const { repo: mk } = await import('./helpers.ts');
     const r = mk({ gate: { typecheck: 'true', affected: o.check ?? 'test -f docs/b.md' }, lanes: { max: 1 } });
     const origin = tmp('wb-origin-');
@@ -183,12 +183,14 @@ describe('wb dispatch: driving a taken job to its PR', () => {
     const c: Candidate = { repo: 'smor/a', number: 5, title: 'Add the b page', labels: o.research ? [...OK, 'research'] : OK, created: '', labelledBy: {} };
     const wb = `node ${JSON.stringify(fileURLToPath(new URL('../bin/wb.ts', import.meta.url)))}`;
     assert.equal(zsh(r.root, lineAdd(c, wb)).status, 0);
+    const labels = [...c.labels];
     const reviews = [...(o.reviews ?? ['{"verdict": "pass"}'])];
     const calls: string[] = [];
     const agent: AgentRun = ({ dir, prompt }) => {
       if (o.throws) throw new Error('the agent blew up');
       const role = prompt.startsWith('You are a fresh reviewer') ? 'review' : prompt.startsWith('You are studying') ? 'research' : prompt.includes('found blocking problems') ? 'fix' : 'build';
       calls.push(role);
+      if (role === 'build' && o.pauseAfterBuild && calls.length === 1) labels.splice(labels.indexOf('go'), 1);
       if (role === 'build' && o.builderOk !== false) writeFileSync(join(dir, 'docs/b.md'), 'b\n');
       if (role === 'research') { mkdirSync(join(dir, '.cache/workbench/jobs/issue-5'), { recursive: true }); writeFileSync(join(dir, '.cache/workbench/jobs/issue-5/findings.md'), 'Les sources disent x.'); }
       return role === 'review' ? { ok: true, text: `I read it.\n${reviews.shift() ?? '{"verdict": "pass"}'}`, session: 's-rev' } : { ok: true, text: 'done', session: `s-${role}` };
@@ -199,11 +201,11 @@ describe('wb dispatch: driving a taken job to its PR', () => {
       return zsh(dir, command);
     };
     const writes: string[] = [];
-    const host = { read: () => ({ candidates: [], running: [] }), addLabel: (_r: string, n: number, l: string) => writes.push(`+${l} #${n}`), removeLabel: (_r: string, n: number, l: string) => writes.push(`-${l} #${n}`), comment: (_r: string, n: number, b: string) => writes.push(`comment #${n}: ${b.split('\n')[0]}`) };
+    const host = { labels: () => [...labels], read: () => ({ candidates: [], running: [] }), addLabel: (_r: string, n: number, l: string) => writes.push(`+${l} #${n}`), removeLabel: (_r: string, n: number, l: string) => writes.push(`-${l} #${n}`), comment: (_r: string, n: number, b: string) => writes.push(`comment #${n}: ${b.split('\n')[0]}`) };
     o.before?.(r.root);
     const run = () => drive(c, { dir: r.root, wb }, { host, agent, shell, owner: 'smor' });
     const result = await run();
-    return { r, origin, result, calls, gh, writes, run, wb, line: () => loadLine(loadConfig(r.root)) };
+    return { r, origin, result, calls, gh, writes, run, wb, labels, line: () => loadLine(loadConfig(r.root)) };
   }
 
   it('build, a green check, a blocking review, a fix, a pass: the tested commit pushed and a PR Fixes #5, never a landing', async () => {
@@ -234,7 +236,7 @@ describe('wb dispatch: driving a taken job to its PR', () => {
   it('a research job: one agent, its findings posted, needs-author, the lock removed, no PR', async () => {
     const w = await world({ research: true });
     assert.deepEqual([w.result, w.calls, w.gh], [{ state: 'research' }, ['research'], []]);
-    assert.deepEqual(w.writes, ['comment #5: Résultats de la recherche (`wb dispatch`, job `issue-5`) :', '+needs-author #5', '-taken:local #5']);
+    assert.deepEqual(w.writes, ['comment #5: Résultats de la recherche (`wb dispatch`, job `issue-5`) :', '+needs-author #5', '-go #5', '-taken:local #5']);
   });
 
   it('a paused line: waiting, the lock kept and nothing written; once resumed, the next run finds the job and drives it', async () => {
@@ -256,6 +258,32 @@ describe('wb dispatch: driving a taken job to its PR', () => {
     assert.equal(w.line().jobs[0]!.stage, 'parked');
   });
 
+  it('go removed from the phone: the step ends, the job is parked, one comment, the lock removed; go back: it resumes and reaches its PR', async () => {
+    const w = await world({ pauseAfterBuild: true });
+    assert.deepEqual([w.result, w.calls], [{ state: 'paused', why: '`go` retiré' }, ['build']]);
+    assert.deepEqual(w.writes, ["comment #5: En pause : `go` retiré. Le job `issue-5` attend dans la ligne de smor/a ; remettre `go` et `ready-for-agent` le reprend là où il s'est arrêté.", '-taken:local #5']);
+    assert.deepEqual([w.line().jobs[0]!.stage, w.line().jobs[0]!.question], ['parked', 'wb dispatch: paused (`go` retiré)']);
+    w.labels.push('go');
+    assert.deepEqual(await w.run(), { state: 'pr', url: 'https://github.com/smor/a/pull/77' });
+    assert.equal(w.line().jobs.length, 1);
+    assert.ok(w.line().jobs[0]!.history.some((h) => h.note === 'answer: resumed by wb dispatch: the owner put the labels back'));
+  });
+
+  it('go added again after the PR: not resumed; one comment pointing at the PR, go and the lock removed', async () => {
+    const w = await world();
+    assert.equal(w.result.state, 'pr');
+    w.writes.length = 0;
+    const calls = w.calls.length;
+    assert.deepEqual(await w.run(), { state: 'paused', why: 'PR https://github.com/smor/a/pull/77 est déjà ouverte' });
+    assert.equal(w.calls.length, calls);
+    assert.deepEqual(w.writes.map((x) => x.split(' : ')[0]), ['comment #5: Pas de reprise', '-go #5', '-taken:local #5']);
+    assert.equal(w.line().jobs[0]!.stage, 'parked');
+  });
+
+  it('steering: parked added, or go or ready-for-agent removed', () => {
+    assert.deepEqual([steered(['go', 'ready-for-agent']), steered(['go', 'ready-for-agent', 'parked']), steered(['ready-for-agent']), steered([])], [undefined, '`parked` ajouté', '`go` retiré', '`go` et `ready-for-agent` retirés']);
+  });
+
   it('the verdict is the last JSON line; prompts name the issue and the check; the branch slug', () => {
     assert.deepEqual(verdictOf('blah\n{"verdict": "blocking", "note": "x"}\n'), { verdict: 'blocking', note: 'x' });
     assert.equal(verdictOf('no verdict'), undefined);
@@ -270,7 +298,7 @@ describe('wb dispatch: one run at a time', () => {
     const dir = tmp('wb-gov-');
     writeFileSync(join(dir, 'dispatch.pid'), String(process.ppid));
     const lines: string[] = [];
-    const host = { read: () => { throw new Error('read'); }, addLabel: () => {}, removeLabel: () => {}, comment: () => {} };
+    const host = { labels: () => [], read: () => { throw new Error('read'); }, addLabel: () => {}, removeLabel: () => {}, comment: () => {} };
     const cfg = { tower: TOWER, governor: { ...GOV, dir }, dispatch: { machine: 'le Mac', repos: { 'smor/a': { dir: '/dev/a', wb: 'wb' } } } };
     assert.equal(await dispatchAndDrive(cfg, { host, log: (s) => lines.push(s), take: true }), 0);
     assert.deepEqual(lines, [`wb dispatch: another run drives a job (pid ${process.ppid}): nothing done`]);
@@ -278,5 +306,19 @@ describe('wb dispatch: one run at a time', () => {
     const quiet = fakeGh({ ...dispatchAnswers('smor/a', []), ...dispatchAnswers('smor/b', []) });
     assert.equal(await dispatchAndDrive(cfg, { host: githubDispatch(quiet.run), log: (s) => lines.push(s), take: true }), 0);
     assert.equal(lines.length, 1);
+  });
+});
+
+describe('wb dispatch --take, a parked job taken again', () => {
+  it('its comment says it resumes, not that it starts', async () => {
+    const { repo: mk } = await import('./helpers.ts');
+    const r = mk();
+    const cfg = loadConfig(r.root);
+    saveLine(cfg, { lanes: 1, paused: false, jobs: [{ key: 'issue-5', kind: 'issue', stage: 'parked', history: [], question: 'wb dispatch: paused (`go` retiré)' }] });
+    const writes: string[] = [];
+    const host = { labels: () => [], read: () => ({ candidates: [], running: [] }), addLabel: (_r: string, _n: number, l: string) => writes.push(`+${l}`), removeLabel: () => {}, comment: (_r: string, _n: number, b: string) => writes.push(b) };
+    const c: Candidate = { repo: 'smor/a', number: 5, title: 't', labels: OK, created: '', labelledBy: {} };
+    const t = take(c, { host, dispatch: { machine: 'le Mac', repos: { 'smor/a': { dir: r.root, wb: 'wb' } } }, shell: () => ({ status: 0, stdout: '', stderr: '' }), now: new Date(), timeZone: 'Europe/Paris' });
+    assert.deepEqual([t, writes], [{ ok: true }, ['+taken:local', "Repris par `wb dispatch` sur le Mac : le job `issue-5` repart là où il s'était arrêté."]]);
   });
 });

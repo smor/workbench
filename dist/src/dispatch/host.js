@@ -75,6 +75,12 @@ export function githubDispatch(run = gh) {
                 throw e instanceof ReadError ? e : new ReadError(`${repo}: unexpected answer (${e instanceof Error ? e.message : String(e)})`);
             }
         },
+        labels(repo, number) {
+            const r = run(['api', `repos/${repo}/issues/${number}`, '--jq', '[.labels[].name]']);
+            if (r.status !== 0)
+                throw new ReadError(`reading the labels of ${repo}#${number}: ${(r.stderr || r.stdout).trim().split('\n').at(-1) || 'gh failed'}`);
+            return JSON.parse(r.stdout);
+        },
         addLabel(repo, number, label) {
             wrote(run(['api', '-X', 'POST', `repos/${repo}/issues/${number}/labels`, '-f', `labels[]=${label}`]), `adding ${label}`);
         },

@@ -18,8 +18,11 @@
  *   owner merges. The job is parked with the PR's link as its question, so the line's own `line next` leaves it;
  *   one comment with the link, and `go` and `taken:local` are removed (the Mac is free, the issue is not taken again).
  * - no free lane, or the repo's line paused: the lock stays and the next run drives the job again.
+ * - steering, read before each step: `go` or `ready-for-agent` removed, or `parked` added, parks the job (the agent
+ *   at work finishes its step first), one comment, `taken:local` removed. Both labels back: the dispatcher takes the
+ *   issue again, and the parked job resumes where it stopped ("Repris"), its lane's work restored by the line.
  * - research: one agent writes its findings to `.cache/workbench/jobs/<key>/findings.md` in the lane; code posts them
- *   as one comment, adds `needs-author`, removes `taken:local` and parks the job. No branch, no PR.
+ *   as one comment, adds `needs-author`, removes `go` and `taken:local` and parks the job. No branch, no PR.
  * - a failure (an agent that fails or times out, 3 red rounds, a refused commit or push): one comment with the
  *   reason, `needs-author`, `taken:local` removed, the job parked.
  */
@@ -53,7 +56,14 @@ export const claude: AgentRun = ({ dir, prompt, model, timeoutMs }) => {
 };
 
 export type DriveDeps = { host: DispatchHost; agent?: AgentRun; shell?: Shell; owner: string; log?: (s: string) => void };
-export type DriveResult = { state: 'pr'; url: string } | { state: 'research' } | { state: 'failed'; error: string } | { state: 'waiting'; why: string };
+export type DriveResult = { state: 'pr'; url: string } | { state: 'research' } | { state: 'failed'; error: string } | { state: 'waiting'; why: string } | { state: 'paused'; why: string };
+
+/** the owner's labels a job keeps running under */
+export function steered(labels: string[]): string | undefined {
+  if (labels.includes('parked')) return '`parked` ajouté';
+  const gone = ['go', 'ready-for-agent'].filter((x) => !labels.includes(x));
+  return gone.length ? `${gone.map((x) => `\`${x}\``).join(' et ')} retiré${gone.length > 1 ? 's' : ''}` : undefined;
+}
 
 export const slug = (title: string) => title.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40).replace(/-$/, '') || 'work';
 export const prBranch = (c: Pick<Candidate, 'number' | 'title'>) => `issue/${c.number}-${slug(c.title)}`;
@@ -111,11 +121,13 @@ async function steps(c: Candidate, where: { dir: string; wb: string }, d: DriveD
   mkdirSync(dirname(logFile), { recursive: true });
   const note = (s: string) => { writeFileSync(logFile, `${new Date().toISOString()} ${s}\n`, { flag: 'a' }); log(`  ${key}: ${s}`); };
   const check = checkCommand(cfg);
+  /** this job: the latest with its key (an older one may have landed or failed) */
+  const jobIn = (m: L.Line) => [...m.jobs].reverse().find((x) => x.key === key);
   const P = prompts(c, check ?? 'the gate named in AGENTS.md');
 
   const fail = async (error: string): Promise<DriveResult> => {
     note(`failed: ${error}`);
-    try { await L.withLineLock(cfg, () => { const l = L.loadLine(cfg); const j = l.jobs.find((x) => x.key === key); if (j) { j.question = `wb dispatch: ${error}`; L.setStage(j, 'parked', j.question); } L.saveLine(cfg, l); }); } catch (e) { note(`parking the job: ${e instanceof Error ? e.message : String(e)}`); }
+    try { await L.withLineLock(cfg, () => { const l = L.loadLine(cfg); const j = jobIn(l); if (j) { j.question = `wb dispatch: ${error}`; L.setStage(j, 'parked', j.question); } L.saveLine(cfg, l); }); } catch (e) { note(`parking the job: ${e instanceof Error ? e.message : String(e)}`); }
     const steps = [
       () => d.host.comment(c.repo, c.number, `Échec de \`wb dispatch\` : ${error}\n\nLe job \`${key}\` est en pause dans la ligne de ${c.repo} ; son journal : \`${logFile}\`.`),
       () => d.host.addLabel(c.repo, c.number, 'needs-author'),
@@ -126,10 +138,38 @@ async function steps(c: Candidate, where: { dir: string; wb: string }, d: DriveD
   };
   failed.at = fail;
 
+  const park = async (question: string) => L.withLineLock(cfg, () => { const m = L.loadLine(cfg); const x = jobIn(m); if (x && x.stage !== 'parked') { x.question = question; L.setStage(x, 'parked', question); } L.saveLine(cfg, m); });
+
+  // a job parked by a pause or a failure, taken again (its labels are back): it resumes where it stopped
+  const first = jobIn(L.loadLine(cfg));
+  if (first?.stage === 'parked' && first.question?.startsWith('PR ')) {
+    // its PR is open: more work goes through the PR (a review comment), not a second run of the same job
+    const why = `${first.question.replace(/ waits for the owner's merge$/, '')} est déjà ouverte`;
+    note(`not resumed: ${why}`);
+    for (const w of [() => d.host.comment(c.repo, c.number, `Pas de reprise : la ${why}. Pour plus de travail, commente la PR ; pour tout refaire, ferme-la et retire le job \`${key}\` de la ligne (\`wb line skip ${key}\`) avant de remettre \`go\`.`), () => d.host.removeLabel(c.repo, c.number, 'go'), () => d.host.removeLabel(c.repo, c.number, 'taken:local')]) {
+      try { w(); } catch (e) { note(`not resumed: ${e instanceof Error ? e.message : String(e)}`); }
+    }
+    return { state: 'paused', why };
+  }
+  if (first?.stage === 'parked') {
+    await L.withLineLock(cfg, () => { const m = L.loadLine(cfg); const x = jobIn(m); if (x?.stage === 'parked') L.answer(m, x, 'resumed by wb dispatch: the owner put the labels back'); L.saveLine(cfg, m); });
+    note('resumed');
+  }
+
   let rounds = 0, built = '', green = '';
   for (let turn = 0; turn < 3 * MAX_ROUNDS + 4; turn++) {
+    // before each step: the owner steers from the phone with the labels (a running agent is never killed)
+    const why = steered(d.host.labels(c.repo, c.number));
+    if (why) {
+      note(`paused: ${why}`);
+      await park(`wb dispatch: paused (${why})`);
+      for (const [what, w] of [['the comment', () => d.host.comment(c.repo, c.number, `En pause : ${why}. Le job \`${key}\` attend dans la ligne de ${c.repo} ; ${why.includes('parked') ? 'retirer `parked`' : 'remettre `go` et `ready-for-agent`'} le reprend là où il s'est arrêté.`)], ['removing taken:local', () => d.host.removeLabel(c.repo, c.number, 'taken:local')]] as const) {
+        try { w(); } catch (e) { note(`pausing, ${what}: ${e instanceof Error ? e.message : String(e)}`); }
+      }
+      return { state: 'paused', why };
+    }
     const l = L.loadLine(cfg);
-    let j = l.jobs.find((x) => x.key === key);
+    let j = jobIn(l);
     if (!j) return fail(`no job ${key} in the line of ${c.repo}`);
     if (j.stage === 'queued') {
       const taken = await L.withLineLock(cfg, () => {
@@ -138,7 +178,7 @@ async function steps(c: Candidate, where: { dir: string; wb: string }, d: DriveD
         const lane = Array.from({ length: m.lanes }, (_, i) => i + 1).find((n) => !busy.has(n));
         if (m.paused) return 'paused' as const;
         if (!lane) return undefined;
-        const mine = m.jobs.find((x) => x.key === key)!;
+        const mine = jobIn(m)!;
         L.move(m, mine, 1);
         const t = L.take(cfg, m, lane, (s) => note(s));
         L.saveLine(cfg, m);
@@ -163,9 +203,10 @@ async function steps(c: Candidate, where: { dir: string; wb: string }, d: DriveD
       try {
         d.host.comment(c.repo, c.number, `Résultats de la recherche (\`wb dispatch\`, job \`${key}\`) :\n\n${text.slice(0, 60_000)}`);
         d.host.addLabel(c.repo, c.number, 'needs-author');
+        d.host.removeLabel(c.repo, c.number, 'go');
         d.host.removeLabel(c.repo, c.number, 'taken:local');
       } catch (e) { return fail(`posting the findings: ${e instanceof Error ? e.message : String(e)}`); }
-      await L.withLineLock(cfg, () => { const m = L.loadLine(cfg); const x = m.jobs.find((y) => y.key === key); if (x) { x.question = 'findings posted on the issue'; L.setStage(x, 'parked', x.question); } L.saveLine(cfg, m); });
+      await L.withLineLock(cfg, () => { const m = L.loadLine(cfg); const x = jobIn(m); if (x) { x.question = 'findings posted on the issue'; L.setStage(x, 'parked', x.question); } L.saveLine(cfg, m); });
       return { state: 'research' };
     }
 
@@ -189,7 +230,7 @@ async function steps(c: Candidate, where: { dir: string; wb: string }, d: DriveD
       writeFileSync(file, `${JSON.stringify({ ok: r.status === 0, at, tree })}\n`);
       if (r.status === 0) green = `\`${check}\` green on the tree ${tree}`;
       note(`check: ${r.status === 0 ? 'green' : `red: ${(r.stderr || r.stdout).trim().split('\n').slice(-3).join(' | ')}`}`);
-      await L.withLineLock(cfg, () => { const m = L.loadLine(cfg); const x = m.jobs.find((y) => y.key === key); if (x) { if (x.stage !== s.stage) L.setStage(x, s.stage, s.why); x.built = at; } L.saveLine(cfg, m); });
+      await L.withLineLock(cfg, () => { const m = L.loadLine(cfg); const x = jobIn(m); if (x) { if (x.stage !== s.stage) L.setStage(x, s.stage, s.why); x.built = at; } L.saveLine(cfg, m); });
       continue;
     }
     if (s.action === 'review' || s.action === 'second-look') {
@@ -198,15 +239,15 @@ async function steps(c: Candidate, where: { dir: string; wb: string }, d: DriveD
       note(`reviewer${a.session ? ` (session ${a.session})` : ''}: ${v ? v.verdict : a.ok ? 'no verdict line' : a.error}`);
       if (!a.ok) return fail(`the reviewer: ${a.error}`);
       if (!v) return fail('the reviewer gave no verdict line');
-      await L.withLineLock(cfg, () => { const m = L.loadLine(cfg); const x = m.jobs.find((y) => y.key === key); if (x) L.review(x, v.verdict, v.note ? { note: v.note } : {}); L.saveLine(cfg, m); });
+      await L.withLineLock(cfg, () => { const m = L.loadLine(cfg); const x = jobIn(m); if (x) L.review(x, v.verdict, v.note ? { note: v.note } : {}); L.saveLine(cfg, m); });
       continue;
     }
     if (s.action === 'commit' || s.action === 'land') {
-      j = L.loadLine(cfg).jobs.find((x) => x.key === key)!;
+      j = jobIn(L.loadLine(cfg))!;
       const r = commitJob({ cfg, dir, key, title: `${c.title} (Fixes #${c.number})`, body: L.commitBody(j), trailers: [`Workbench-Job: ${key}`, `Task: ${c.repo}#${c.number}`] });
       if (!r.ok) {
         if (++rounds > MAX_ROUNDS) return fail(`the commit's gates refused it: ${(r.error ?? '').slice(0, 300)}`);
-        await L.withLineLock(cfg, () => { const m = L.loadLine(cfg); const x = m.jobs.find((y) => y.key === key); if (x) L.review(x, 'blocking', { note: `the commit's gates refused it: ${(r.error ?? '').slice(0, 1000)}` }); L.saveLine(cfg, m); });
+        await L.withLineLock(cfg, () => { const m = L.loadLine(cfg); const x = jobIn(m); if (x) L.review(x, 'blocking', { note: `the commit's gates refused it: ${(r.error ?? '').slice(0, 1000)}` }); L.saveLine(cfg, m); });
         continue;
       }
       const branch = prBranch(c);
@@ -223,7 +264,7 @@ async function steps(c: Candidate, where: { dir: string; wb: string }, d: DriveD
       for (const [what, w] of [['the comment', () => d.host.comment(c.repo, c.number, `\`wb dispatch\` a ouvert ${url} (job \`${key}\`, construit et relu par des agents). À toi de la relire et de la fusionner.`)], ['removing go', () => d.host.removeLabel(c.repo, c.number, 'go')], ['removing taken:local', () => d.host.removeLabel(c.repo, c.number, 'taken:local')]] as const) {
         try { w(); } catch (e) { note(`after the PR, ${what}: ${e instanceof Error ? e.message : String(e)}`); }
       }
-      await L.withLineLock(cfg, () => { const m = L.loadLine(cfg); const x = m.jobs.find((y) => y.key === key); if (x) { x.question = `PR ${url} waits for the owner's merge`; L.setStage(x, 'parked', x.question); } L.saveLine(cfg, m); });
+      await L.withLineLock(cfg, () => { const m = L.loadLine(cfg); const x = jobIn(m); if (x) { x.question = `PR ${url} waits for the owner's merge`; L.setStage(x, 'parked', x.question); } L.saveLine(cfg, m); });
       return { state: 'pr', url };
     }
   }

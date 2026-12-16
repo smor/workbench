@@ -24,7 +24,7 @@ Design: [smor/workbench: design](https://claude.ai/artifact/LsnYwuNGAVcA9ReNjSgt
 | `status`: every repo's dirty trees, unpushed commits and pin drift | here (PR 7) |
 | landing through a PR, for a main that takes nothing without one | here (PR 8) |
 | `tower`: the control tower project follows the issues (#12, phase 1; plan in `.planning/`) | here: steps 1 to 5, run every hour |
-| `dispatch`: a label starts work on the Mac (#12, phase 2; plan in `.planning/`) | steps 6 to 8: `wb dispatch --dry` shows the queue, `--take` locks the first, queues it and drives it to a PR |
+| `dispatch`: a label starts work on the Mac (#12, phase 2; plan in `.planning/`) | steps 6 to 9: `wb dispatch --dry` shows the queue, `--take` locks the first, queues it and drives it to a PR, labels pause and resume it |
 
 ## Use it in a repo
 
@@ -206,8 +206,15 @@ issue is not taken twice). Never a landing, never a merge. No free lane or a pau
 run drives the job again. One `wb dispatch` at a time (`dispatch.pid` in the governor's folder). A `research` job gets one session, whose
 `findings.md` is posted as one comment. 3 red rounds, a session past 90 minutes (the check: 60), a refused commit or push, or any error: one
 comment with the reason, `needs-author`, the lock removed. Either way the job is parked in the line, and its journal
-is `.cache/workbench/jobs/issue-<n>/dispatch.log` in the repo. Pause, resume and release by labels come next
-(`.planning/ROADMAP.md`, phases 9 and 10).
+is `.cache/workbench/jobs/issue-<n>/dispatch.log` in the repo.
+
+Steering is by labels, from the phone, read before each step: removing `go` or `ready-for-agent`, or adding
+`parked`, pauses the job once the agent at work ends its step (nothing is killed): it is parked in the line, one
+comment says so, and `taken:local` is removed, so the Mac takes the next issue. Putting the labels back (and removing
+`needs-author` after a failure) makes the issue a candidate again: when taken, its parked job resumes where it
+stopped, its lane's work restored, with a comment "Repris". A job whose PR is open is not resumed (more work goes
+through the PR: one comment says so, `go` is removed); a research job taken again runs a new study. Every 10 minutes comes next (`.planning/ROADMAP.md`,
+phase 10).
 
 ## Night jobs
 

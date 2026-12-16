@@ -13,6 +13,8 @@ export type DispatchHost = {
   addLabel(repo: string, number: number, label: string): void;
   removeLabel(repo: string, number: number, label: string): void;
   comment(repo: string, number: number, body: string): void;
+  /** the issue's labels now (read before each step of a job: the owner steers with them) */
+  labels(repo: string, number: number): string[];
 };
 
 /** a write gh refused: its reason */
@@ -78,6 +80,11 @@ export function githubDispatch(run: Run = gh): DispatchHost {
       let answer: unknown;
       try { answer = JSON.parse(r.stdout); } catch { throw new ReadError(`${repo}: not JSON`); }
       try { return parseCandidates(repo, answer); } catch (e) { throw e instanceof ReadError ? e : new ReadError(`${repo}: unexpected answer (${e instanceof Error ? e.message : String(e)})`); }
+    },
+    labels(repo, number) {
+      const r = run(['api', `repos/${repo}/issues/${number}`, '--jq', '[.labels[].name]']);
+      if (r.status !== 0) throw new ReadError(`reading the labels of ${repo}#${number}: ${(r.stderr || r.stdout).trim().split('\n').at(-1) || 'gh failed'}`);
+      return JSON.parse(r.stdout) as string[];
     },
     addLabel(repo, number, label) {
       wrote(run(['api', '-X', 'POST', `repos/${repo}/issues/${number}/labels`, '-f', `labels[]=${label}`]), `adding ${label}`);

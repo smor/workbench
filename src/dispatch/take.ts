@@ -13,6 +13,8 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import type { Dispatch } from '../config.ts';
 import type { DispatchHost } from './host.ts';
+import { loadConfig } from '../config.ts';
+import * as L from '../line.ts';
 import { ref, type Candidate } from './queue.ts';
 
 /** runs a command line in a directory, in a login shell (each repo's own pnpm/node setup) */
@@ -44,6 +46,10 @@ export function takenComment(c: Candidate, machine: string, at: Date, timeZone: 
 
 export type TakeResult = { ok: true } | { ok: false; error: string };
 
+const wasParked = (dir: string, key: string) => {
+  try { const j = [...L.loadLine(loadConfig(dir)).jobs].reverse().find((x) => x.key === key); return j?.stage === 'parked' && !j.question?.startsWith('PR '); } catch { return false; }
+};
+
 export function take(c: Candidate, o: { host: DispatchHost; dispatch: Dispatch; shell?: Shell; now: Date; timeZone: string }): TakeResult {
   const where = o.dispatch.repos[c.repo];
   if (!where) return { ok: false, error: `${c.repo} is not in dispatch.repos (its checkout and its wb)` };
@@ -54,7 +60,9 @@ export function take(c: Candidate, o: { host: DispatchHost; dispatch: Dispatch; 
   };
   const r = (o.shell ?? zsh)(where.dir, lineAdd(c, where.wb));
   if (r.status !== 0) return undo(`line add in ${where.dir}: ${(r.stderr || r.stdout).trim().split('\n').at(-1) || `exit ${r.status}`}`);
-  try { o.host.comment(c.repo, c.number, takenComment(c, o.dispatch.machine, o.now, o.timeZone)); } catch (e) { return undo(msg(e)); }
+  // a job parked by a pause or a failure, whose labels are back: the same job resumes (drive.ts re-queues it)
+  const again = wasParked(where.dir, jobKey(c));
+  try { o.host.comment(c.repo, c.number, again ? `Repris par \`wb dispatch\` sur ${o.dispatch.machine} : le job \`${jobKey(c)}\` repart là où il s'était arrêté.` : takenComment(c, o.dispatch.machine, o.now, o.timeZone)); } catch (e) { return undo(msg(e)); }
   return { ok: true };
 }
 

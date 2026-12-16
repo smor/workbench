@@ -16,7 +16,7 @@ import { take } from "./take.js";
 import { drive } from "./drive.js";
 export * from "./queue.js";
 export * from "./take.js";
-export { drive, prompts, verdictOf, checkCommand, prBranch, slug, claude, MAX_ROUNDS } from "./drive.js";
+export { drive, steered, prompts, verdictOf, checkCommand, prBranch, slug, claude, MAX_ROUNDS } from "./drive.js";
 export { githubDispatch, labelledBy, parseCandidates, CANDIDATES_QUERY } from "./host.js";
 export function readQueue(cfg, host, slotsFree) {
     const t = cfg.tower;
@@ -78,7 +78,7 @@ async function takeAndDrive(cfg, o, log) {
         log(`  resuming ${ref(c)}: its job is still in the line`);
     const host = o.host ?? githubDispatch();
     const d = await drive(c, cfg.dispatch.repos[c.repo], { host, owner: cfg.tower.owner, log, ...(o.shell ? { shell: o.shell } : {}), ...(o.agent ? { agent: o.agent } : {}) });
-    log(`  ${ref(c)}: ${d.state === 'pr' ? `PR ${d.url}` : d.state === 'research' ? 'findings posted' : d.state === 'failed' ? `failed: ${d.error}` : `waiting: ${d.why}`}`);
+    log(`  ${ref(c)}: ${d.state === 'pr' ? `PR ${d.url}` : d.state === 'research' ? 'findings posted' : d.state === 'failed' ? `failed: ${d.error}` : `${d.state}: ${d.why}`}`);
     return d.state === 'failed' ? 1 : 0;
 }
 /**
