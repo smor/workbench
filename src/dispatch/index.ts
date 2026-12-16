@@ -17,7 +17,7 @@ import { drive, type AgentRun } from './drive.ts';
 
 export * from './queue.ts';
 export * from './take.ts';
-export { drive, prompts, verdictOf, checkCommand, prBranch, slug, claude, MAX_ROUNDS, type AgentRun, type DriveResult } from './drive.ts';
+export { drive, steered, prompts, verdictOf, checkCommand, prBranch, slug, claude, MAX_ROUNDS, type AgentRun, type DriveResult } from './drive.ts';
 export { githubDispatch, labelledBy, parseCandidates, CANDIDATES_QUERY } from './host.ts';
 
 export type DispatchOptions = { dry?: boolean; take?: boolean; host?: DispatchHost; log?: (s: string) => void; slotsFree?: boolean; shell?: Shell; now?: Date; timeZone?: string };
@@ -69,7 +69,7 @@ async function takeAndDrive(cfg: Pick<Config, 'tower' | 'governor' | 'dispatch'>
   if (!r.taken) log(`  resuming ${ref(c)}: its job is still in the line`);
   const host = o.host ?? githubDispatch();
   const d = await drive(c, cfg.dispatch.repos[c.repo]!, { host, owner: cfg.tower.owner, log, ...(o.shell ? { shell: o.shell } : {}), ...(o.agent ? { agent: o.agent } : {}) });
-  log(`  ${ref(c)}: ${d.state === 'pr' ? `PR ${d.url}` : d.state === 'research' ? 'findings posted' : d.state === 'failed' ? `failed: ${d.error}` : `waiting: ${d.why}`}`);
+  log(`  ${ref(c)}: ${d.state === 'pr' ? `PR ${d.url}` : d.state === 'research' ? 'findings posted' : d.state === 'failed' ? `failed: ${d.error}` : `${d.state}: ${d.why}`}`);
   return d.state === 'failed' ? 1 : 0;
 }
 

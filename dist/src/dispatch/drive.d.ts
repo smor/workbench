@@ -37,7 +37,12 @@ export type DriveResult = {
 } | {
     state: 'waiting';
     why: string;
+} | {
+    state: 'paused';
+    why: string;
 };
+/** the owner's labels a job keeps running under */
+export declare function steered(labels: string[]): string | undefined;
 export declare const slug: (title: string) => string;
 export declare const prBranch: (c: Pick<Candidate, "number" | "title">) => string;
 export declare function prompts(c: Candidate, check: string): {
