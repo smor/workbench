@@ -4,7 +4,7 @@
  *   wb load                          slots in use on this machine (every repo), free disk and memory
  *   wb run [--heavy] [--label L] -- <cmd…>   run a command, under a heavy slot when --heavy or governor.heavy says so
  *   wb clean [--dry]                 sweep the leftovers workbench.json's `clean` lists
- *   wb schedule [<job>] [--print|--install|--remove] [--at HH:MM|*:MM]   the night jobs (launchd or systemd)
+ *   wb schedule [<job>] [--print|--install|--remove] [--at HH:MM|*:MM|*\/N]   the night jobs (launchd or systemd)
  *   wb config                        the config in effect, as JSON
  *   wb lane <n> [--reset|--remove]   create lane n (or reset it to main, or remove it)
  *   wb commit <key> [--title T] [--body B] [--trailer 'K: v']… [--staged] [--onto B] [--no-rebase] [--dry] [--retest]
@@ -39,7 +39,7 @@ const USAGE = `usage: wb <load|run|clean|schedule|config> …
   wb load
   wb run [--heavy] [--label L] -- <cmd…>
   wb clean [--dry]
-  wb schedule [<job>] [--print|--install|--remove] [--at HH:MM|*:MM]
+  wb schedule [<job>] [--print|--install|--remove] [--at HH:MM|*:MM|*/N]
   wb config
   wb lane <n> [--reset|--remove]
   wb commit <key> [--title T] [--body B] [--trailer 'K: v']… [--staged] [--onto B] [--no-rebase] [--dry] [--retest]
