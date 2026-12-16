@@ -2,7 +2,9 @@ import type { Dispatch } from '../config.ts';
 import type { DispatchHost } from './host.ts';
 import { type Candidate } from './queue.ts';
 /** runs a command line in a directory, in a login shell (each repo's own pnpm/node setup) */
-export type Shell = (dir: string, command: string) => {
+export type Shell = (dir: string, command: string, o?: {
+    timeoutMs?: number;
+}) => {
     status: number | null;
     stdout: string;
     stderr: string;

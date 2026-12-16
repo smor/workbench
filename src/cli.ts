@@ -33,7 +33,7 @@ import { check, loadWaiting, markDone, report } from './sentinels.ts';
 import { resolve } from 'node:path';
 import { describeStatus, status } from './status.ts';
 import { tower } from './tower/index.ts';
-import { dispatch } from './dispatch/index.ts';
+import { dispatch, dispatchAndDrive } from './dispatch/index.ts';
 
 const USAGE = `usage: wb <load|run|clean|schedule|config> …
   wb load
@@ -215,7 +215,7 @@ ${r.message ?? r.error ?? ''}`); return r.ok ? 0 : 1; }
       const { flags, pos } = parse(args);
       const odd = [...Object.keys(flags).filter((f) => f !== 'dry' && f !== 'take').map((f) => `--${f}`), ...pos];
       if (odd.length) { console.error(`wb dispatch: unknown ${odd.join(' ')} (usage: wb dispatch [--dry|--take])`); return 2; }
-      return dispatch(cfg, { dry: !!flags.dry, take: !!flags.take });
+      return flags.take && !flags.dry ? dispatchAndDrive(cfg, { take: true }) : dispatch(cfg, { dry: !!flags.dry });
     }
     case 'tree':
       console.log(L.worktreeTree(cwd));

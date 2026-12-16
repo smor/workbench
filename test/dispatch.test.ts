@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../src/config.ts';
-import { loadLine } from '../src/line.ts';
+import { loadLine, saveLine } from '../src/line.ts';
 import { tmp } from './helpers.ts';
 import { describe, it } from 'node:test';
 import type { Tower } from '../src/config.ts';
-import { dispatch, githubDispatch, labelledBy, lineAdd, queue, sq, takenComment, zsh, type Candidate, type Shell } from '../src/dispatch/index.ts';
+import { checkCommand, dispatch, drive, githubDispatch, labelledBy, lineAdd, prBranch, queue, resumable, sq, takenComment, verdictOf, zsh, type AgentRun, type Candidate, type Shell } from '../src/dispatch/index.ts';
 import { dispatchAnswers, fakeGh, Raw, type FakeCandidate } from './fake-github.ts';
 
 const TOWER: Tower = { repos: ['smor/a', 'smor/b'], project: { owner: 'smor', number: 3 }, owner: 'smor', nights: [] };
@@ -167,5 +168,115 @@ describe('wb dispatch --take, with the real wb line', () => {
     assert.equal(out.status, 0, out.stderr);
     const job = loadLine(loadConfig(r)).jobs.find((j) => j.key === 'issue-5');
     assert.deepEqual([job?.kind, job?.title], ['issue', "--dry is $(broken) && 'odd'"]);
+  });
+});
+
+describe('wb dispatch: driving a taken job to its PR', () => {
+  // a real repo with a bare origin, a real line and lanes; fake agents; gh faked by the shell
+  async function world(o: { reviews?: string[]; builderOk?: boolean; research?: boolean; check?: string; before?: (root: string) => void; throws?: boolean } = {}) {
+    const { repo: mk } = await import('./helpers.ts');
+    const r = mk({ gate: { typecheck: 'true', affected: o.check ?? 'test -f docs/b.md' }, lanes: { max: 1 } });
+    const origin = tmp('wb-origin-');
+    spawnSync('git', ['init', '-q', '--bare', origin]);
+    r.git('remote', 'add', 'origin', origin);
+    r.git('push', '-q', 'origin', 'main');
+    const c: Candidate = { repo: 'smor/a', number: 5, title: 'Add the b page', labels: o.research ? [...OK, 'research'] : OK, created: '', labelledBy: {} };
+    const wb = `node ${JSON.stringify(fileURLToPath(new URL('../bin/wb.ts', import.meta.url)))}`;
+    assert.equal(zsh(r.root, lineAdd(c, wb)).status, 0);
+    const reviews = [...(o.reviews ?? ['{"verdict": "pass"}'])];
+    const calls: string[] = [];
+    const agent: AgentRun = ({ dir, prompt }) => {
+      if (o.throws) throw new Error('the agent blew up');
+      const role = prompt.startsWith('You are a fresh reviewer') ? 'review' : prompt.startsWith('You are studying') ? 'research' : prompt.includes('found blocking problems') ? 'fix' : 'build';
+      calls.push(role);
+      if (role === 'build' && o.builderOk !== false) writeFileSync(join(dir, 'docs/b.md'), 'b\n');
+      if (role === 'research') { mkdirSync(join(dir, '.cache/workbench/jobs/issue-5'), { recursive: true }); writeFileSync(join(dir, '.cache/workbench/jobs/issue-5/findings.md'), 'Les sources disent x.'); }
+      return role === 'review' ? { ok: true, text: `I read it.\n${reviews.shift() ?? '{"verdict": "pass"}'}`, session: 's-rev' } : { ok: true, text: 'done', session: `s-${role}` };
+    };
+    const gh: string[] = [];
+    const shell: Shell = (dir, command) => {
+      if (command.startsWith('gh ')) { gh.push(command); return { status: 0, stdout: 'https://github.com/smor/a/pull/77\n', stderr: '' }; }
+      return zsh(dir, command);
+    };
+    const writes: string[] = [];
+    const host = { read: () => ({ candidates: [], running: [] }), addLabel: (_r: string, n: number, l: string) => writes.push(`+${l} #${n}`), removeLabel: (_r: string, n: number, l: string) => writes.push(`-${l} #${n}`), comment: (_r: string, n: number, b: string) => writes.push(`comment #${n}: ${b.split('\n')[0]}`) };
+    o.before?.(r.root);
+    const run = () => drive(c, { dir: r.root, wb }, { host, agent, shell, owner: 'smor' });
+    const result = await run();
+    return { r, origin, result, calls, gh, writes, run, wb, line: () => loadLine(loadConfig(r.root)) };
+  }
+
+  it('build, a green check, a blocking review, a fix, a pass: the tested commit pushed and a PR Fixes #5, never a landing', async () => {
+    const w = await world({ reviews: ['{"verdict": "blocking", "note": "docs/b.md: say why"}', '{"verdict": "pass"}'] });
+    assert.deepEqual(w.result, { state: 'pr', url: 'https://github.com/smor/a/pull/77' });
+    assert.deepEqual(w.calls, ['build', 'review', 'fix', 'review']);
+    const pushed = spawnSync('git', ['--git-dir', w.origin, 'log', '--format=%s', '-1', 'issue/5-add-the-b-page'], { encoding: 'utf8' }).stdout.trim();
+    assert.equal(pushed, "issue-5 Add the b page (Fixes #5)");
+    assert.match(spawnSync('git', ['--git-dir', w.origin, 'log', '--format=%B', '-1', 'issue/5-add-the-b-page'], { encoding: 'utf8' }).stdout, /Tested-Tree: [0-9a-f]{40}/);
+    assert.equal(w.gh.length, 1);
+    assert.match(w.gh[0]!, /^gh pr create --repo 'smor\/a' --base 'main' --head 'issue\/5-add-the-b-page' --title 'Add the b page' --body 'Fixes #5\n\n## Changes\ndone\n\n## Tests\n- `true \&\& test -f docs\/b.md` green on the tree [0-9a-f]{40}/);
+    assert.match(w.gh[0]!, / --assignee 'smor'$/);
+    const j = w.line().jobs.find((x) => x.key === 'issue-5')!;
+    assert.deepEqual([j.stage, j.question], ['parked', "PR https://github.com/smor/a/pull/77 waits for the owner's merge"]);
+    assert.equal(spawnSync('git', ['--git-dir', w.origin, 'log', '--format=%s', '-1', 'main'], { encoding: 'utf8' }).stdout.trim(), 'base');
+    assert.deepEqual(w.writes, ['comment #5: `wb dispatch` a ouvert https://github.com/smor/a/pull/77 (job `issue-5`, construit et relu par des agents). À toi de la relire et de la fusionner.', '-go #5', '-taken:local #5']);
+  });
+
+  it('never green after 3 rounds: one comment, needs-author, the lock removed, the job parked', async () => {
+    const w = await world({ builderOk: false });
+    assert.equal(w.result.state, 'failed');
+    assert.deepEqual(w.calls, ['build', 'build', 'build']);
+    assert.deepEqual(w.writes.map((x) => x.split(': ')[0]), ['comment #5', '+needs-author #5', '-taken:local #5']);
+    assert.match(w.writes[0]!, /^comment #5: Échec de `wb dispatch` : still not green after 3 builder rounds/);
+    assert.equal(w.line().jobs[0]!.stage, 'parked');
+  });
+
+  it('a research job: one agent, its findings posted, needs-author, the lock removed, no PR', async () => {
+    const w = await world({ research: true });
+    assert.deepEqual([w.result, w.calls, w.gh], [{ state: 'research' }, ['research'], []]);
+    assert.deepEqual(w.writes, ['comment #5: Résultats de la recherche (`wb dispatch`, job `issue-5`) :', '+needs-author #5', '-taken:local #5']);
+  });
+
+  it('a paused line: waiting, the lock kept and nothing written; once resumed, the next run finds the job and drives it', async () => {
+    const pause = (root: string, on: boolean) => { const cfg = loadConfig(root); const l = loadLine(cfg); l.paused = on; saveLine(cfg, l); };
+    const w = await world({ before: (root) => pause(root, true) });
+    assert.deepEqual([w.result, w.writes, w.calls], [{ state: 'waiting', why: 'the line of smor/a is paused' }, [], []]);
+    const again = resumable('smor/a#5', { machine: 'm', repos: { 'smor/a': { dir: w.r.root, wb: w.wb } } });
+    assert.deepEqual([again?.repo, again?.number, again?.title, again?.labels], ['smor/a', 5, 'Add the b page', []]);
+    pause(w.r.root, false);
+    assert.equal((await w.run()).state, 'pr');
+    assert.equal(resumable('smor/a#5', { machine: 'm', repos: { 'smor/a': { dir: w.r.root, wb: w.wb } } }), undefined);
+    assert.equal(resumable('smor/b#5', { machine: 'm', repos: { 'smor/a': { dir: w.r.root, wb: w.wb } } }), undefined);
+  });
+
+  it('an error thrown on the way ends like a failure: one comment, needs-author, the lock removed, the job parked', async () => {
+    const w = await world({ throws: true });
+    assert.deepEqual(w.result, { state: 'failed', error: 'stopped by an error: the agent blew up' });
+    assert.deepEqual(w.writes.map((x) => x.split(': ')[0]), ['comment #5', '+needs-author #5', '-taken:local #5']);
+    assert.equal(w.line().jobs[0]!.stage, 'parked');
+  });
+
+  it('the verdict is the last JSON line; prompts name the issue and the check; the branch slug', () => {
+    assert.deepEqual(verdictOf('blah\n{"verdict": "blocking", "note": "x"}\n'), { verdict: 'blocking', note: 'x' });
+    assert.equal(verdictOf('no verdict'), undefined);
+    assert.equal(prBranch({ number: 7, title: 'Éditeur : l’aperçu GPU !' }), 'issue/7-editeur-l-apercu-gpu');
+    assert.equal(checkCommand({ main: 'main', gate: { typecheck: 'npm run tc', affected: 'npm run fast -- --onto {onto}' } }), 'npm run tc && npm run fast -- --onto main');
+  });
+});
+
+describe('wb dispatch: one run at a time', () => {
+  it('another live run (its pid file): nothing read, nothing done; a dead one is ignored', async () => {
+    const { dispatchAndDrive } = await import('../src/dispatch/index.ts');
+    const dir = tmp('wb-gov-');
+    writeFileSync(join(dir, 'dispatch.pid'), String(process.ppid));
+    const lines: string[] = [];
+    const host = { read: () => { throw new Error('read'); }, addLabel: () => {}, removeLabel: () => {}, comment: () => {} };
+    const cfg = { tower: TOWER, governor: { ...GOV, dir }, dispatch: { machine: 'le Mac', repos: { 'smor/a': { dir: '/dev/a', wb: 'wb' } } } };
+    assert.equal(await dispatchAndDrive(cfg, { host, log: (s) => lines.push(s), take: true }), 0);
+    assert.deepEqual(lines, [`wb dispatch: another run drives a job (pid ${process.ppid}): nothing done`]);
+    writeFileSync(join(dir, 'dispatch.pid'), '999999');
+    const quiet = fakeGh({ ...dispatchAnswers('smor/a', []), ...dispatchAnswers('smor/b', []) });
+    assert.equal(await dispatchAndDrive(cfg, { host: githubDispatch(quiet.run), log: (s) => lines.push(s), take: true }), 0);
+    assert.equal(lines.length, 1);
   });
 });
