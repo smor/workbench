@@ -59,4 +59,12 @@ describe('workbench.json', () => {
     assert.equal(expand('~/x', '/r'), join(homedir(), 'x'));
     assert.equal(expand('dist', '/r'), '/r/dist');
   });
+  it('dispatch: each repo of tower.repos with its checkout and wb; unknown keys and strays refused', () => {
+    const tower = { repos: ['smor/a'], project: { owner: 'smor', number: 3 }, owner: 'smor' };
+    assert.deepEqual(problems({ tower, dispatch: { machine: 'le Mac', repos: { 'smor/a': { dir: '~/dev/a', wb: 'node bin/wb.ts' } } } }), []);
+    assert.deepEqual(problems({ tower, dispatch: { machine: '', repos: { 'smor/b': { dir: '', wb: 'x', odd: 1 } }, extra: 1 } }), [
+      'dispatch: unknown key "extra"', 'dispatch.machine: a name for this machine', 'dispatch.repos: "smor/b" is not in tower.repos',
+      'dispatch.repos["smor/b"]: unknown key "odd"', 'dispatch.repos["smor/b"].dir: its checkout',
+    ]);
+  });
 });

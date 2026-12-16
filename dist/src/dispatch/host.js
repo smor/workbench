@@ -5,6 +5,11 @@
  */
 import { gh } from "../forge.js";
 import { ReadError } from "../tower/host.js";
+/** a write gh refused: its reason */
+const wrote = (r, what) => {
+    if (r.status !== 0)
+        throw new Error(`${what}: ${(r.stderr || r.stdout).trim().split('\n').at(-1) || 'gh failed'}`);
+};
 export const CANDIDATES_QUERY = `query DispatchCandidates($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     go: issues(first: 100, labels: ["go"], states: OPEN, orderBy: { field: CREATED_AT, direction: ASC }) { nodes {
@@ -55,7 +60,7 @@ export function githubDispatch(run = gh) {
             const [owner, name] = repo.split('/');
             const r = run(['api', 'graphql', '-f', `query=${CANDIDATES_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`]);
             if (r.status !== 0)
-                throw new ReadError(`${repo}: ${(r.stderr || r.stdout).trim().split('\n').at(-1) ?? 'gh failed'}`);
+                throw new ReadError(`${repo}: ${(r.stderr || r.stdout).trim().split('\n').at(-1) || 'gh failed'}`);
             let answer;
             try {
                 answer = JSON.parse(r.stdout);
@@ -69,6 +74,15 @@ export function githubDispatch(run = gh) {
             catch (e) {
                 throw e instanceof ReadError ? e : new ReadError(`${repo}: unexpected answer (${e instanceof Error ? e.message : String(e)})`);
             }
+        },
+        addLabel(repo, number, label) {
+            wrote(run(['api', '-X', 'POST', `repos/${repo}/issues/${number}/labels`, '-f', `labels[]=${label}`]), `adding ${label}`);
+        },
+        removeLabel(repo, number, label) {
+            wrote(run(['api', '-X', 'DELETE', `repos/${repo}/issues/${number}/labels/${encodeURIComponent(label)}`]), `removing ${label}`);
+        },
+        comment(repo, number, body) {
+            wrote(run(['api', '-X', 'POST', `repos/${repo}/issues/${number}/comments`, '-f', `body=${body}`]), 'commenting');
         },
     };
 }

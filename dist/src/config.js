@@ -43,7 +43,7 @@ export function findConfig(cwd) {
             return undefined;
     }
 }
-const TOP = new Set(['$schema', '$comment', 'name', 'main', 'governor', 'clean', 'night', 'notify', 'lanes', 'gate', 'commit', 'land', 'line', 'agents', 'sentinels', 'tower']);
+const TOP = new Set(['$schema', '$comment', 'name', 'main', 'governor', 'clean', 'night', 'notify', 'lanes', 'gate', 'commit', 'land', 'line', 'agents', 'sentinels', 'tower', 'dispatch']);
 /** the objects of workbench.json whose keys are known: each key's kind */
 const OBJECTS = {
     governor: { slots: 'number', dir: 'string', diskCleanGB: 'number', diskRefuseGB: 'number', memWaitPct: 'number', heavy: 'strings' },
@@ -154,6 +154,8 @@ export function problems(raw) {
     }
     if (r.tower !== undefined)
         out.push(...towerProblems(r.tower));
+    if (r.dispatch !== undefined)
+        out.push(...dispatchProblems(r.dispatch, Array.isArray(r.tower?.repos) ? r.tower.repos : []));
     return out;
 }
 const SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -204,6 +206,37 @@ function towerProblems(t) {
                 if (typeof y?.history !== 'string' || !y.history)
                     out.push(`tower.nights[${i}].history: a path`);
             });
+    }
+    return out;
+}
+function dispatchProblems(d, repos) {
+    if (typeof d !== 'object' || d === null || Array.isArray(d))
+        return ['dispatch: an object'];
+    const out = [];
+    const x = d;
+    for (const k of Object.keys(x))
+        if (!['machine', 'repos'].includes(k))
+            out.push(`dispatch: unknown key "${k}"`);
+    if (typeof x.machine !== 'string' || !x.machine)
+        out.push('dispatch.machine: a name for this machine');
+    const r = x.repos;
+    if (typeof r !== 'object' || r === null || Array.isArray(r))
+        return [...out, 'dispatch.repos: {"owner/name": {dir, wb}}'];
+    for (const [repo, v] of Object.entries(r)) {
+        if (!repos.includes(repo))
+            out.push(`dispatch.repos: "${repo}" is not in tower.repos`);
+        if (typeof v !== 'object' || v === null || Array.isArray(v)) {
+            out.push(`dispatch.repos["${repo}"]: {dir, wb}`);
+            continue;
+        }
+        const y = v;
+        for (const k of Object.keys(y ?? {}))
+            if (!['dir', 'wb'].includes(k))
+                out.push(`dispatch.repos["${repo}"]: unknown key "${k}"`);
+        if (typeof y?.dir !== 'string' || !y.dir)
+            out.push(`dispatch.repos["${repo}"].dir: its checkout`);
+        if (typeof y?.wb !== 'string' || !y.wb)
+            out.push(`dispatch.repos["${repo}"].wb: the command that runs its wb`);
     }
     return out;
 }
@@ -283,6 +316,7 @@ export function loadConfig(cwd = process.cwd()) {
         },
         nightly: { reports: raw.nightly?.reports ?? '.cache/workbench/nightly', worktree: raw.nightly?.worktree ?? '.claude/nightly' },
         sentinels: typeof raw.sentinels === 'string' ? [raw.sentinels] : raw.sentinels ?? [],
+        ...(raw.dispatch ? { dispatch: { ...raw.dispatch, repos: Object.fromEntries(Object.entries(raw.dispatch.repos).map(([k, v]) => [k, { ...v, dir: expand(v.dir, root) }])) } } : {}),
         ...(raw.tower ? { tower: { ...raw.tower, nights: (raw.tower.nights ?? []).map((n) => ({ ...n, history: expand(n.history, root) })) } } : {}),
     };
 }

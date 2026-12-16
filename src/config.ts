@@ -137,7 +137,12 @@ export type Config = {
   sentinels: string[];
   /** `wb tower`: the project that follows these repos' issues (tower/); undefined when the repo has no tower section */
   tower?: Tower;
+  /** where `wb dispatch` finds each tower repo on this machine, and how to run that repo's own wb */
+  dispatch?: Dispatch;
 };
+
+/** `wb dispatch`'s machine name (in its comment) and, per repo, its checkout (`~` expanded) and its wb command */
+export type Dispatch = { machine: string; repos: Record<string, { dir: string; wb: string }> };
 
 /** a night job `wb tower` reports on: its repo, its name, the history file it appends one JSON line to per night */
 export type TowerNight = { repo: string; job: string; history: string };
@@ -158,6 +163,7 @@ type Raw = Partial<Pick<Config, 'name' | 'main' | 'clean' | 'night' | 'gate'>> &
   nightly?: Partial<Config['nightly']>;
   sentinels?: string | string[];
   tower?: Omit<Tower, 'nights'> & { nights?: TowerNight[] };
+  dispatch?: Dispatch;
   agents?: { builder?: Record<string, string>; reviewer?: Partial<Agents['reviewer']>; secondLook?: Partial<Agents['secondLook']> };
   governor?: Partial<Config['governor']>;
   notify?: Partial<Config['notify']>;
@@ -200,7 +206,7 @@ export function findConfig(cwd: string): string | undefined {
   }
 }
 
-const TOP = new Set(['$schema', '$comment', 'name', 'main', 'governor', 'clean', 'night', 'notify', 'lanes', 'gate', 'commit', 'land', 'line', 'agents', 'sentinels', 'tower']);
+const TOP = new Set(['$schema', '$comment', 'name', 'main', 'governor', 'clean', 'night', 'notify', 'lanes', 'gate', 'commit', 'land', 'line', 'agents', 'sentinels', 'tower', 'dispatch']);
 type Kind = 'string' | 'number' | 'strings' | 'keeps' | 'models' | 'object';
 /** the objects of workbench.json whose keys are known: each key's kind */
 const OBJECTS: Record<string, Record<string, Kind>> = {
@@ -275,6 +281,7 @@ export function problems(raw: unknown): string[] {
     });
   }
   if (r.tower !== undefined) out.push(...towerProblems(r.tower));
+  if (r.dispatch !== undefined) out.push(...dispatchProblems(r.dispatch, Array.isArray((r.tower as { repos?: unknown } | undefined)?.repos) ? (r.tower as { repos: unknown[] }).repos : []));
   return out;
 }
 
@@ -307,6 +314,25 @@ function towerProblems(t: unknown): string[] {
       if (typeof y?.job !== 'string' || !/^[a-z0-9-]+$/.test(y.job)) out.push(`tower.nights[${i}].job: a job name (a-z 0-9 -)`);
       if (typeof y?.history !== 'string' || !y.history) out.push(`tower.nights[${i}].history: a path`);
     });
+  }
+  return out;
+}
+
+function dispatchProblems(d: unknown, repos: unknown[]): string[] {
+  if (typeof d !== 'object' || d === null || Array.isArray(d)) return ['dispatch: an object'];
+  const out: string[] = [];
+  const x = d as Record<string, unknown>;
+  for (const k of Object.keys(x)) if (!['machine', 'repos'].includes(k)) out.push(`dispatch: unknown key "${k}"`);
+  if (typeof x.machine !== 'string' || !x.machine) out.push('dispatch.machine: a name for this machine');
+  const r = x.repos as Record<string, unknown> | undefined;
+  if (typeof r !== 'object' || r === null || Array.isArray(r)) return [...out, 'dispatch.repos: {"owner/name": {dir, wb}}'];
+  for (const [repo, v] of Object.entries(r)) {
+    if (!repos.includes(repo)) out.push(`dispatch.repos: "${repo}" is not in tower.repos`);
+    if (typeof v !== 'object' || v === null || Array.isArray(v)) { out.push(`dispatch.repos["${repo}"]: {dir, wb}`); continue; }
+    const y = v as Record<string, unknown> | null;
+    for (const k of Object.keys(y ?? {})) if (!['dir', 'wb'].includes(k)) out.push(`dispatch.repos["${repo}"]: unknown key "${k}"`);
+    if (typeof y?.dir !== 'string' || !y.dir) out.push(`dispatch.repos["${repo}"].dir: its checkout`);
+    if (typeof y?.wb !== 'string' || !y.wb) out.push(`dispatch.repos["${repo}"].wb: the command that runs its wb`);
   }
   return out;
 }
@@ -381,6 +407,7 @@ export function loadConfig(cwd = process.cwd()): Config {
     },
     nightly: { reports: raw.nightly?.reports ?? '.cache/workbench/nightly', worktree: raw.nightly?.worktree ?? '.claude/nightly' },
     sentinels: typeof raw.sentinels === 'string' ? [raw.sentinels] : raw.sentinels ?? [],
+    ...(raw.dispatch ? { dispatch: { ...raw.dispatch, repos: Object.fromEntries(Object.entries(raw.dispatch.repos).map(([k, v]) => [k, { ...v, dir: expand(v.dir, root) }])) } } : {}),
     ...(raw.tower ? { tower: { ...raw.tower, nights: (raw.tower.nights ?? []).map((n) => ({ ...n, history: expand(n.history, root) })) } } : {}),
   };
 }

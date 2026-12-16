@@ -1,5 +1,5 @@
 {
-  "$comment": "workbench's own settings. night: wb tower every hour, on the hour (install with `pnpm wb schedule --install tower`). tower: the control tower (smor/workbench#12, phase 1; .planning/). The shadow history line does not exist yet (smor/507#59).",
+  "$comment": "workbench's own settings. night: wb tower every hour, on the hour (install with `pnpm wb schedule --install tower`). tower: the control tower (smor/workbench#12, phase 1; .planning/). The shadow history line does not exist yet (smor/507#59). dispatch: smor/507 is left out until its line takes issue jobs (smor/507 request).",
   "name": "workbench",
   "sentinels": "sentinels/waiting.json",
   "night": [
@@ -38,5 +38,18 @@
         "history": "~/dev/507/.cache/shadow/history.jsonl"
       }
     ]
+  },
+  "dispatch": {
+    "machine": "le Mac",
+    "repos": {
+      "smor/nurbs-ts": {
+        "dir": "~/dev/nurbs-ts",
+        "wb": "node node_modules/.bin/wb"
+      },
+      "smor/workbench": {
+        "dir": "~/dev/workbench",
+        "wb": "node bin/wb.ts"
+      }
+    }
   }
 }

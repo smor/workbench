@@ -11,6 +11,9 @@ export type DispatchHost = {
         candidates: Candidate[];
         running: number[];
     };
+    addLabel(repo: string, number: number, label: string): void;
+    removeLabel(repo: string, number: number, label: string): void;
+    comment(repo: string, number: number, body: string): void;
 };
 export declare const CANDIDATES_QUERY = "query DispatchCandidates($owner: String!, $name: String!) {\n  repository(owner: $owner, name: $name) {\n    go: issues(first: 100, labels: [\"go\"], states: OPEN, orderBy: { field: CREATED_AT, direction: ASC }) { nodes {\n      number title createdAt\n      labels(first: 50) { nodes { name } }\n      issueFieldValues(first: 10) { nodes { ... on IssueFieldSingleSelectValue { name field { ... on IssueFieldSingleSelect { name } } } } }\n      timelineItems(itemTypes: [LABELED_EVENT, UNLABELED_EVENT], last: 100) { nodes {\n        __typename\n        ... on LabeledEvent { label { name } actor { login } }\n        ... on UnlabeledEvent { label { name } actor { login } }\n      } }\n    } }\n    taken: issues(first: 20, labels: [\"taken:local\"], states: OPEN) { nodes { number } }\n  }\n}";
 /** who added each label the last time, undefined when it was removed after (or never seen in the last 100 events) */

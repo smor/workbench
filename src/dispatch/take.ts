@@ -1,0 +1,61 @@
+/**
+ * Taking an issue (smor/workbench#12, phase 2, point 12, first half): the lock, the job in the repo's own line, one
+ * comment. Nothing builds yet (phase 8).
+ *
+ * 1. `taken:local` first: it is the lock, so a second dispatcher run sees the issue as running.
+ * 2. The job, in that repo's line, run by that repo's own wb (`dispatch.repos`): `line add issue-<n> --kind issue`
+ *    (`research` for a research issue) with the title and a note naming the issue.
+ * 3. One comment on the issue: where, when, the job, how to stop it.
+ * If 2 or 3 fails, the lock is removed again (and the job, if it was added, is left for the owner to see in the
+ * line: removing it could drop work), and the failure is returned.
+ */
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import type { Dispatch } from '../config.ts';
+import type { DispatchHost } from './host.ts';
+import { ref, type Candidate } from './queue.ts';
+
+/** runs a command line in a directory, in a login shell (each repo's own pnpm/node setup) */
+export type Shell = (dir: string, command: string) => { status: number | null; stdout: string; stderr: string };
+export const zsh: Shell = (dir, command) => {
+  // a login shell, for the PATH the owner's tools are on; /bin/sh where there is no zsh (a Linux box, CI)
+  const r = spawnSync(existsSync('/bin/zsh') ? '/bin/zsh' : '/bin/sh', ['-lc', command], { cwd: dir, encoding: 'utf8', timeout: 120_000 });
+  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+};
+
+/** a word for a POSIX shell: single-quoted */
+export const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+export const jobKey = (c: Pick<Candidate, 'number'>) => `issue-${c.number}`;
+export const kindOf = (c: Pick<Candidate, 'labels'>) => (c.labels.includes('research') ? 'research' : 'issue');
+
+export function lineAdd(c: Candidate, wb: string): string {
+  return `${wb} line add ${jobKey(c)} --kind ${kindOf(c)} --title ${sq(c.title)} --note ${sq(`${ref(c)}, taken by wb dispatch`)}`;
+}
+
+export function takenComment(c: Candidate, machine: string, at: Date, timeZone: string): string {
+  const when = at.toLocaleString('fr-FR', { timeZone, dateStyle: 'long', timeStyle: 'short' });
+  return [
+    `Pris par \`wb dispatch\` sur ${machine}, le ${when} : le job \`${jobKey(c)}\` (${kindOf(c) === 'research' ? 'une recherche, sans code' : 'construit jusqu’à une PR'}) est dans la ligne de ${c.repo}.`,
+    '',
+    'Retirer `go` le met en pause à sa prochaine étape ; le remettre le reprend.',
+  ].join('\n');
+}
+
+export type TakeResult = { ok: true } | { ok: false; error: string };
+
+export function take(c: Candidate, o: { host: DispatchHost; dispatch: Dispatch; shell?: Shell; now: Date; timeZone: string }): TakeResult {
+  const where = o.dispatch.repos[c.repo];
+  if (!where) return { ok: false, error: `${c.repo} is not in dispatch.repos (its checkout and its wb)` };
+  try { o.host.addLabel(c.repo, c.number, 'taken:local'); } catch (e) { return { ok: false, error: msg(e) }; }
+  const undo = (error: string): TakeResult => {
+    try { o.host.removeLabel(c.repo, c.number, 'taken:local'); } catch (e) { return { ok: false, error: `${error}; and the lock stays: ${msg(e)}` }; }
+    return { ok: false, error };
+  };
+  const r = (o.shell ?? zsh)(where.dir, lineAdd(c, where.wb));
+  if (r.status !== 0) return undo(`line add in ${where.dir}: ${(r.stderr || r.stdout).trim().split('\n').at(-1) || `exit ${r.status}`}`);
+  try { o.host.comment(c.repo, c.number, takenComment(c, o.dispatch.machine, o.now, o.timeZone)); } catch (e) { return undo(msg(e)); }
+  return { ok: true };
+}
+
+const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
