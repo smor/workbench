@@ -5,6 +5,8 @@ export declare const command: (j: NightJob) => string;
 export declare const logOf: (root: string, j: NightJob) => string;
 export declare const launchdLabel: (name: string, j: NightJob) => string;
 export declare const systemdUnit: (name: string, j: NightJob) => string;
+/** "every day at 07:00" or "every hour at :05" */
+export declare const when: (at: string) => string;
 /** the launchd agent: a login shell in the repo root runs the command at the hour, low priority, logged */
 export declare function plist(root: string, name: string, j: NightJob): string;
 /** the systemd user service and timer */

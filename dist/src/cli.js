@@ -4,7 +4,7 @@
  *   wb load                          slots in use on this machine (every repo), free disk and memory
  *   wb run [--heavy] [--label L] -- <cmd…>   run a command, under a heavy slot when --heavy or governor.heavy says so
  *   wb clean [--dry]                 sweep the leftovers workbench.json's `clean` lists
- *   wb schedule [<job>] [--print|--install|--remove] [--at HH:MM]   the night jobs (launchd or systemd)
+ *   wb schedule [<job>] [--print|--install|--remove] [--at HH:MM|*:MM]   the night jobs (launchd or systemd)
  *   wb config                        the config in effect, as JSON
  *   wb lane <n> [--reset|--remove]   create lane n (or reset it to main, or remove it)
  *   wb commit <key> [--title T] [--body B] [--trailer 'K: v']… [--staged] [--onto B] [--no-rebase] [--dry] [--retest]
@@ -21,7 +21,7 @@ import { constants } from 'node:os';
 import { clean, freeBytes, gb } from "./clean.js";
 import { loadConfig } from "./config.js";
 import { holders, isHeavy, memoryFree, withSlot } from "./governor.js";
-import { install, platformOf, remove, render } from "./schedule.js";
+import { install, platformOf, remove, render, when } from "./schedule.js";
 import { fill, sh } from "./git.js";
 import { commitJob, retestJob } from "./commit.js";
 import { landOnce } from "./land.js";
@@ -36,7 +36,7 @@ const USAGE = `usage: wb <load|run|clean|schedule|config> …
   wb load
   wb run [--heavy] [--label L] -- <cmd…>
   wb clean [--dry]
-  wb schedule [<job>] [--print|--install|--remove] [--at HH:MM]
+  wb schedule [<job>] [--print|--install|--remove] [--at HH:MM|*:MM]
   wb config
   wb lane <n> [--reset|--remove]
   wb commit <key> [--title T] [--body B] [--trailer 'K: v']… [--staged] [--onto B] [--no-rebase] [--dry] [--retest]
@@ -168,7 +168,7 @@ export async function main(argv, cwd = process.cwd()) {
                 return 0;
             }
             for (const j of jobs)
-                console.log(`${j.job.padEnd(12)} ${j.at}  ${j.run ?? `wb ${j.job}`}  (${platformOf() ?? 'no scheduler here'}; --print, --install or --remove)`);
+                console.log(`${j.job.padEnd(12)} ${when(j.at)}  ${j.run ?? `wb ${j.job}`}  (${platformOf() ?? 'no scheduler here'}; --print, --install or --remove)`);
             return 0;
         }
         case 'lane': {

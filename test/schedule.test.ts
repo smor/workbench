@@ -26,14 +26,25 @@ const shadowPlist = (root: string) => `<?xml version="1.0" encoding="UTF-8"?>
 const shadow = { job: 'shadow', at: '00:30', run: 'pnpm 507 shadow', log: '.cache/shadow/launchd.log' };
 
 describe('night jobs: launchd', () => {
-  it("workbench's own wb tower runs at 07:00, from this repo's workbench.json", () => {
+  it("workbench's own wb tower runs every hour, from this repo's workbench.json", () => {
     const root = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
     const cfg = loadConfig(root);
     const job = cfg.night.find((j) => j.job === 'tower')!;
     const text = plist(cfg.root, cfg.name, job);
     assert.match(text, /<string>local\.workbench\.tower<\/string>/);
     assert.match(text, /&amp;&amp; node bin\/wb\.ts tower<\/string>/);
-    assert.match(text, /<key>Hour<\/key><integer>7<\/integer><key>Minute<\/key><integer>0<\/integer>/);
+    assert.match(text, /<key>StartCalendarInterval<\/key><dict><key>Minute<\/key><integer>0<\/integer><\/dict>/);
+  });
+  it('*:MM: every hour at that minute (launchd without an Hour, systemd *:MM); a bad one refused', () => {
+    const j = { job: 'tower', at: '*:05', run: 'wb tower' };
+    assert.match(plist('/r', 'x', j), /<key>StartCalendarInterval<\/key><dict><key>Minute<\/key><integer>5<\/integer><\/dict>/);
+    const { timer } = systemdUnits('/r', 'x', j);
+    assert.match(timer, /^OnCalendar=\*-\*-\* \*:05:00$/m);
+    assert.match(timer, /^Description=x: tower every hour at :05 \(workbench\)$/m);
+    assert.match(systemdUnits('/r', 'x', { ...j, at: '7:00' }).timer, /^OnCalendar=\*-\*-\* 07:00:00$/m);
+    assert.match(systemdUnits('/r', 'x', { ...j, at: '7:00' }).timer, /^Description=x: tower every day at 07:00 \(workbench\)$/m);
+    assert.throws(() => plist('/r', 'x', { ...j, at: '*:60' }), /\*:MM/);
+    assert.throws(() => plist('/r', 'x', { ...j, at: '**:05' }), /HH:MM/);
   });
   it("507's shadow agent, byte for byte, from its workbench.json entry", () => {
     assert.equal(plist('/Users/me/dev/507', '507', shadow), shadowPlist('/Users/me/dev/507'));

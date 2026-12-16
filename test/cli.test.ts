@@ -23,7 +23,7 @@ describe('wb', () => {
     const r = tmp();
     mkdirSync(join(r, '.git'));
     writeFileSync(join(r, 'workbench.json'), JSON.stringify({ name: 'x', night: [{ job: 'nightly', at: '03:30', run: 'pnpm test' }] }));
-    assert.match(wb(r, 'schedule').stdout, /^nightly\s+03:30 {2}pnpm test/);
+    assert.match(wb(r, 'schedule').stdout, /^nightly\s+every day at 03:30 {2}pnpm test/);
     assert.match(wb(r, 'schedule', 'other').stderr, /no night job "other"/);
     writeFileSync(join(r, 'workbench.json'), '{"night": [{"job": "n", "at": "25:00"}]}');
     const bad = wb(r, 'load');

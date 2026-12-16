@@ -224,7 +224,7 @@ const isKind = (v: unknown, k: Kind): boolean => {
     case 'object': return typeof v === 'object' && v !== null && !Array.isArray(v);
   }
 };
-const AT = /^([01]?\d|2[0-3]):[0-5]\d$/;
+const AT = /^([01]?\d|2[0-3]|\*):[0-5]\d$/;
 
 /** what is wrong with a raw config (unknown keys are errors: a typo would otherwise be silently ignored) */
 export function problems(raw: unknown): string[] {
@@ -268,7 +268,7 @@ export function problems(raw: unknown): string[] {
     else r.night.forEach((n: unknown, i) => {
       const x = n as Partial<NightJob> | null;
       if (!x || typeof x.job !== 'string' || !/^[a-z0-9-]+$/.test(x.job)) out.push(`night[${i}]: needs a job name (a-z 0-9 -)`);
-      if (!x || typeof x.at !== 'string' || !AT.test(x.at)) out.push(`night[${i}]: at is HH:MM`);
+      if (!x || typeof x.at !== 'string' || !AT.test(x.at)) out.push(`night[${i}]: at is HH:MM (every day) or *:MM (every hour)`);
       if (x?.run !== undefined && typeof x.run !== 'string') out.push(`night[${i}].run: a command`);
       if (x?.log !== undefined && typeof x.log !== 'string') out.push(`night[${i}].log: a path`);
       for (const k of Object.keys(x ?? {})) if (!['job', 'at', 'run', 'log'].includes(k)) out.push(`night[${i}]: unknown key "${k}"`);
