@@ -15,7 +15,7 @@
  *   wb sentinels [--offline] [--pull] [--hook] | done <id>   work waiting on another repo
  *   wb status [--offline] [--hook] [--strict]   every repo in the manifest: dirty, unpushed, behind, pin drift
  *   wb tower [--dry]                            the control tower project follows the repos' issues (tower/)
- *   wb dispatch [--dry]                         what the Mac takes next: ready-for-agent + go (dispatch/)
+ *   wb dispatch [--dry|--take]                  what the Mac takes next: ready-for-agent + go (dispatch/)
  */
 import { spawn } from 'node:child_process';
 import { constants } from 'node:os';
@@ -49,7 +49,7 @@ const USAGE = `usage: wb <load|run|clean|schedule|config> …
   wb sentinels [--offline] [--pull] [--hook] | wb sentinels done <id>
   wb status [--offline] [--hook] [--strict]
   wb tower [--dry]
-  wb dispatch [--dry]`;
+  wb dispatch [--dry|--take]`;
 const LINE_USAGE = `usage:
   wb line [ls]
   wb line add <key…> [--kind k] [--title t] [--note n] [--top]
@@ -271,12 +271,12 @@ ${r.message ?? r.error ?? ''}`);
         }
         case 'dispatch': {
             const { flags, pos } = parse(args);
-            const odd = [...Object.keys(flags).filter((f) => f !== 'dry').map((f) => `--${f}`), ...pos];
+            const odd = [...Object.keys(flags).filter((f) => f !== 'dry' && f !== 'take').map((f) => `--${f}`), ...pos];
             if (odd.length) {
-                console.error(`wb dispatch: unknown ${odd.join(' ')} (usage: wb dispatch [--dry])`);
+                console.error(`wb dispatch: unknown ${odd.join(' ')} (usage: wb dispatch [--dry|--take])`);
                 return 2;
             }
-            return dispatch(cfg, { dry: !!flags.dry });
+            return dispatch(cfg, { dry: !!flags.dry, take: !!flags.take });
         }
         case 'tree':
             console.log(L.worktreeTree(cwd));

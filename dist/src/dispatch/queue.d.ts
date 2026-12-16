@@ -35,11 +35,13 @@ export type Queue = {
 export declare const SKIP: [label: string, reason: string][];
 export declare const ref: (c: Pick<Candidate, "repo" | "number">) => string;
 /** `running`: the open issues carrying `taken:local` in every repo, candidates or not (`go` may have been removed) */
+/** `local`: the repos this machine can run (`dispatch.repos`); when given, an issue of another repo waits */
 export declare function queue(candidates: Candidate[], o: {
     owner: string;
     repos: string[];
     slotsFree: boolean | (() => boolean);
     running: string[];
+    local?: string[];
 }): Queue;
 /** one line per candidate: the one taken, then each wait with its reason */
 export declare function describeQueue(q: Queue): string[];

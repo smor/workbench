@@ -45,7 +45,8 @@ const rank = (c: Candidate) => RANK[c.priority ?? ''] ?? 4;
 export const ref = (c: Pick<Candidate, 'repo' | 'number'>) => `${c.repo}#${c.number}`;
 
 /** `running`: the open issues carrying `taken:local` in every repo, candidates or not (`go` may have been removed) */
-export function queue(candidates: Candidate[], o: { owner: string; repos: string[]; slotsFree: boolean | (() => boolean); running: string[] }): Queue {
+/** `local`: the repos this machine can run (`dispatch.repos`); when given, an issue of another repo waits */
+export function queue(candidates: Candidate[], o: { owner: string; repos: string[]; slotsFree: boolean | (() => boolean); running: string[]; local?: string[] }): Queue {
   const free = typeof o.slotsFree === 'function' ? o.slotsFree : () => o.slotsFree as boolean;
   const order = (c: Candidate) => o.repos.findIndex((r) => r.toLowerCase() === c.repo.toLowerCase());
   const sorted = [...candidates].sort((a, b) => rank(a) - rank(b) || a.created.localeCompare(b.created) || order(a) - order(b) || a.number - b.number);
@@ -57,6 +58,7 @@ export function queue(candidates: Candidate[], o: { owner: string; repos: string
     const by = ['ready-for-agent', 'go'].map((l) => [l, c.labelledBy[l]] as const).find(([, who]) => who !== o.owner);
     const byWhom = by && (by[1] ? `${by[0]} was added by ${by[1]}, not ${o.owner}` : `who added ${by[0]} is not in its last 100 label events, or it was removed`);
     const reason = skip ? skip[1]
+      : o.local && !o.local.includes(c.repo) ? `${c.repo} is not in dispatch.repos (no checkout or wb for it here)`
       : c.effort === 'milestone' ? 'Effort milestone (planned with GSD, one phase at a time)'
       : byWhom ? byWhom
       : running ? `the Mac runs ${running}`

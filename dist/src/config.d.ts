@@ -135,6 +135,16 @@ export type Config = {
     sentinels: string[];
     /** `wb tower`: the project that follows these repos' issues (tower/); undefined when the repo has no tower section */
     tower?: Tower;
+    /** where `wb dispatch` finds each tower repo on this machine, and how to run that repo's own wb */
+    dispatch?: Dispatch;
+};
+/** `wb dispatch`'s machine name (in its comment) and, per repo, its checkout (`~` expanded) and its wb command */
+export type Dispatch = {
+    machine: string;
+    repos: Record<string, {
+        dir: string;
+        wb: string;
+    }>;
 };
 /** a night job `wb tower` reports on: its repo, its name, the history file it appends one JSON line to per night */
 export type TowerNight = {

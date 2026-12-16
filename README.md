@@ -24,7 +24,7 @@ Design: [smor/workbench: design](https://claude.ai/artifact/LsnYwuNGAVcA9ReNjSgt
 | `status`: every repo's dirty trees, unpushed commits and pin drift | here (PR 7) |
 | landing through a PR, for a main that takes nothing without one | here (PR 8) |
 | `tower`: the control tower project follows the issues (#12, phase 1; plan in `.planning/`) | here: steps 1 to 5, run every hour |
-| `dispatch`: a label starts work on the Mac (#12, phase 2; plan in `.planning/`) | step 6: `wb dispatch --dry` shows the queue |
+| `dispatch`: a label starts work on the Mac (#12, phase 2; plan in `.planning/`) | steps 6 and 7: `wb dispatch --dry` shows the queue, `--take` locks the first and queues it |
 
 ## Use it in a repo
 
@@ -76,7 +76,7 @@ wb nightly [--ref main] [--forks n] [--no-notify]
 wb sentinels [--offline] [--pull] [--hook] | wb sentinels done <id>
 wb status [--offline] [--hook] [--strict]   every repo on this machine: dirty, unpushed, behind, worktrees, pin drift
 wb tower [--dry]                            the control tower project follows the issues of workbench.json's tower.repos
-wb dispatch [--dry]                         what the Mac takes next: issues labelled ready-for-agent + go by the owner
+wb dispatch [--dry|--take]                  what the Mac takes next: issues labelled ready-for-agent + go by the owner
 ```
 
 ## The line
@@ -187,8 +187,13 @@ Priority P0, P1, P2, P3, none, then the oldest. It skips an issue that carries `
 (running), `where:cloud`, `where:owner`, `needs-author`, `blocked`, `parked`, `inspiration` or `experiment`, an
 Effort `milestone` (the issue's Size in AGENTS.md), or whose labels someone else added; `research` is taken (its job is the study, no code). One job
 at a time on the Mac: an open `taken:local` anywhere makes everything wait; `heavy` also waits for a governor slot.
-Today it only prints the queue (`--dry` or not) and says nothing when there is no candidate; taking and building come
-in the next steps (`.planning/ROADMAP.md`, phases 7 to 10).
+It prints the queue and says nothing when there is no candidate. `--take` takes the first: it adds `taken:local` (the
+lock), queues the job `issue-<n>` (kind `issue`, or `research`) in that repo's own line with that repo's own wb, and
+posts one comment; if the job or the comment fails, the lock is removed again. Where each repo lives and how to run
+its wb is `dispatch` in workbench.json: `{ "machine": "le Mac", "repos": { "smor/nurbs-ts": { "dir": "~/dev/nurbs-ts",
+"wb": "node node_modules/.bin/wb" } } }`; a repo missing there is skipped with its reason (smor/507 today: its own line
+has other job kinds and no `--title`). Two runs by hand at once take the same issue twice at worst (two comments,
+one job); the 10-minute run never overlaps itself. Building the job comes next (`.planning/ROADMAP.md`, phases 8 to 10).
 
 ## Night jobs
 
