@@ -1,5 +1,6 @@
 /**
- * `wb schedule [--print|--install|--remove] [<job>] [--at HH:MM]`: the repo's night jobs (workbench.json `night`) as
+ * `wb schedule [--print|--install|--remove] [<job>] [--at HH:MM|*:MM]`: the repo's night jobs (workbench.json `night`;
+ * `at` HH:MM every day, or *:MM every hour) as
  * the machine's own scheduler runs them: a launchd agent on macOS, a systemd user timer on Linux.
  *
  * - launchd: `~/Library/LaunchAgents/local.<name>.<job>.plist`, linted with `plutil` before it replaces the old file;
@@ -27,12 +28,16 @@ export const logOf = (root: string, j: NightJob) => resolve(root, j.log ?? `.cac
 export const launchdLabel = (name: string, j: NightJob) => `local.${name}.${j.job}`;
 export const systemdUnit = (name: string, j: NightJob) => `wb-${name.replace(/[^A-Za-z0-9_.-]/g, '_')}-${j.job}`;
 
-function hm(at: string): [number, number] {
-  const m = /^(\d{1,2}):(\d{2})$/.exec(at);
-  const h = Number(m?.[1]), min = Number(m?.[2]);
-  if (!m || !(h >= 0 && h < 24 && min >= 0 && min < 60)) throw new Error(`--at ${at}: HH:MM`);
+/** `HH:MM`: every day at that time; `*:MM`: every hour at that minute (the hour is undefined) */
+function hm(at: string): [number | undefined, number] {
+  const m = /^(\d{1,2}|\*):(\d{2})$/.exec(at);
+  const h = m?.[1] === '*' ? undefined : Number(m?.[1]), min = Number(m?.[2]);
+  if (!m || !((h === undefined || (h >= 0 && h < 24)) && min >= 0 && min < 60)) throw new Error(`--at ${at}: HH:MM, or *:MM for every hour`);
   return [h, min];
 }
+
+/** "every day at 07:00" or "every hour at :05" */
+export const when = (at: string) => { const [h, m] = hm(at); const p = (n: number) => String(n).padStart(2, '0'); return h === undefined ? `every hour at :${p(m)}` : `every day at ${p(h)}:${p(m)}`; };
 
 /** the launchd agent: a login shell in the repo root runs the command at the hour, low priority, logged */
 export function plist(root: string, name: string, j: NightJob): string {
@@ -46,7 +51,7 @@ export function plist(root: string, name: string, j: NightJob): string {
   <key>Label</key><string>${esc(launchdLabel(name, j))}</string>
   <key>ProgramArguments</key>
   <array><string>/bin/zsh</string><string>-lc</string><string>cd ${esc(JSON.stringify(root))} &amp;&amp; ${esc(command(j))}</string></array>
-  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>${h}</integer><key>Minute</key><integer>${m}</integer></dict>
+  <key>StartCalendarInterval</key><dict>${h === undefined ? '' : `<key>Hour</key><integer>${h}</integer>`}<key>Minute</key><integer>${m}</integer></dict>
   <key>StandardOutPath</key><string>${esc(log)}</string>
   <key>StandardErrorPath</key><string>${esc(log)}</string>
   <key>LowPriorityIO</key><true/>
@@ -77,10 +82,10 @@ Nice=10
 IOSchedulingClass=idle
 `;
   const timer = `[Unit]
-Description=${name}: ${j.job} every day at ${pad(h)}:${pad(m)} (workbench)
+Description=${name}: ${j.job} ${when(j.at)} (workbench)
 
 [Timer]
-OnCalendar=*-*-* ${pad(h)}:${pad(m)}:00
+OnCalendar=*-*-* ${h === undefined ? '*' : pad(h)}:${pad(m)}:00
 Persistent=true
 Unit=${unit}.service
 
@@ -133,7 +138,7 @@ export function install(cfg: Pick<Config, 'root' | 'name'>, j: NightJob, o: Opts
     renameSync(tmp, file);
     const boot = run('launchctl', ['bootstrap', domain, file]);
     if (boot.status !== 0) throw new Error(`${label}: launchctl bootstrap ${domain} ${file} failed (${(boot.stdout + boot.stderr).trim()})`);
-    log(`${label}: installed ${file}, ${command(j)} every day at ${j.at}; log ${logOf(cfg.root, j)}`);
+    log(`${label}: installed ${file}, ${command(j)} ${when(j.at)}; log ${logOf(cfg.root, j)}`);
     return [file];
   }
   writeAll(files);
@@ -142,7 +147,7 @@ export function install(cfg: Pick<Config, 'root' | 'name'>, j: NightJob, o: Opts
     const r = run('systemctl', args);
     if (r.status !== 0) throw new Error(`systemctl ${args.join(' ')} failed (${(r.stdout + r.stderr).trim()})`);
   }
-  log(`${unit}.timer: installed, ${command(j)} every day at ${j.at}; log ${logOf(cfg.root, j)}`);
+  log(`${unit}.timer: installed, ${command(j)} ${when(j.at)}; log ${logOf(cfg.root, j)}`);
   const user = o.user ?? userInfo().username;
   const linger = run('loginctl', ['show-user', user, '--property=Linger']);
   if (!/Linger=yes/.test(linger.stdout)) log(`note: without a login session, user timers run only after: sudo loginctl enable-linger ${user}`);

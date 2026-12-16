@@ -1,11 +1,11 @@
 {
-  "$comment": "workbench's own settings. night: wb tower every morning at 07:00, after the three night jobs (install with `pnpm wb schedule --install tower`). tower: the control tower (smor/workbench#12, phase 1; .planning/). The shadow history line does not exist yet (smor/507#59).",
+  "$comment": "workbench's own settings. night: wb tower every hour, on the hour (install with `pnpm wb schedule --install tower`). tower: the control tower (smor/workbench#12, phase 1; .planning/). The shadow history line does not exist yet (smor/507#59).",
   "name": "workbench",
   "sentinels": "sentinels/waiting.json",
   "night": [
     {
       "job": "tower",
-      "at": "07:00",
+      "at": "*:00",
       "run": "node bin/wb.ts tower",
       "log": ".cache/workbench/tower/launchd.log"
     }

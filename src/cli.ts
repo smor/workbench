@@ -4,7 +4,7 @@
  *   wb load                          slots in use on this machine (every repo), free disk and memory
  *   wb run [--heavy] [--label L] -- <cmd…>   run a command, under a heavy slot when --heavy or governor.heavy says so
  *   wb clean [--dry]                 sweep the leftovers workbench.json's `clean` lists
- *   wb schedule [<job>] [--print|--install|--remove] [--at HH:MM]   the night jobs (launchd or systemd)
+ *   wb schedule [<job>] [--print|--install|--remove] [--at HH:MM|*:MM]   the night jobs (launchd or systemd)
  *   wb config                        the config in effect, as JSON
  *   wb lane <n> [--reset|--remove]   create lane n (or reset it to main, or remove it)
  *   wb commit <key> [--title T] [--body B] [--trailer 'K: v']… [--staged] [--onto B] [--no-rebase] [--dry] [--retest]
@@ -21,7 +21,7 @@ import { constants } from 'node:os';
 import { clean, freeBytes, gb } from './clean.ts';
 import { loadConfig, type Config, type NightJob } from './config.ts';
 import { holders, isHeavy, memoryFree, withSlot } from './governor.ts';
-import { install, platformOf, remove, render } from './schedule.ts';
+import { install, platformOf, remove, render, when } from './schedule.ts';
 import { fill, sh } from './git.ts';
 import { commitJob, retestJob } from './commit.ts';
 import { landOnce } from './land.ts';
@@ -37,7 +37,7 @@ const USAGE = `usage: wb <load|run|clean|schedule|config> …
   wb load
   wb run [--heavy] [--label L] -- <cmd…>
   wb clean [--dry]
-  wb schedule [<job>] [--print|--install|--remove] [--at HH:MM]
+  wb schedule [<job>] [--print|--install|--remove] [--at HH:MM|*:MM]
   wb config
   wb lane <n> [--reset|--remove]
   wb commit <key> [--title T] [--body B] [--trailer 'K: v']… [--staged] [--onto B] [--no-rebase] [--dry] [--retest]
@@ -139,7 +139,7 @@ export async function main(argv: string[], cwd = process.cwd()): Promise<number>
       if (flags.install) { for (const j of jobs) install(cfg, j); return 0; }
       if (flags.remove) { for (const j of jobs) remove(cfg, j); return 0; }
       if (flags.print) { for (const j of jobs) for (const [f, text] of Object.entries(render(cfg, j))) console.log(`# ${f}\n${text}`); return 0; }
-      for (const j of jobs) console.log(`${j.job.padEnd(12)} ${j.at}  ${j.run ?? `wb ${j.job}`}  (${platformOf() ?? 'no scheduler here'}; --print, --install or --remove)`);
+      for (const j of jobs) console.log(`${j.job.padEnd(12)} ${when(j.at)}  ${j.run ?? `wb ${j.job}`}  (${platformOf() ?? 'no scheduler here'}; --print, --install or --remove)`);
       return 0;
     }
     case 'lane': {
