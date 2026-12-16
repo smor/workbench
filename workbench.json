@@ -8,6 +8,12 @@
       "at": "*:00",
       "run": "node bin/wb.ts tower",
       "log": ".cache/workbench/tower/launchd.log"
+    },
+    {
+      "job": "dispatch",
+      "at": "*/10",
+      "run": "node bin/wb.ts dispatch --take",
+      "log": ".cache/workbench/dispatch/launchd.log"
     }
   ],
   "tower": {

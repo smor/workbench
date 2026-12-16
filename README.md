@@ -24,7 +24,7 @@ Design: [smor/workbench: design](https://claude.ai/artifact/LsnYwuNGAVcA9ReNjSgt
 | `status`: every repo's dirty trees, unpushed commits and pin drift | here (PR 7) |
 | landing through a PR, for a main that takes nothing without one | here (PR 8) |
 | `tower`: the control tower project follows the issues (#12, phase 1; plan in `.planning/`) | here: steps 1 to 5, run every hour |
-| `dispatch`: a label starts work on the Mac (#12, phase 2; plan in `.planning/`) | steps 6 to 9: `wb dispatch --dry` shows the queue, `--take` locks the first, queues it and drives it to a PR, labels pause and resume it |
+| `dispatch`: a label starts work on the Mac (#12, phase 2; plan in `.planning/`) | steps 6 to 10: `wb dispatch --dry` shows the queue, `--take` locks the first, queues it and drives it to a PR, labels pause and resume it, every 10 minutes once installed |
 
 ## Use it in a repo
 
@@ -65,7 +65,7 @@ An unknown key is an error, so a typo never falls back to a default silently.
 wb load                                     slots in use on this machine (every repo), free disk and memory
 wb run [--heavy] [--label L] -- <cmd…>      run a command; under a slot with --heavy, or when it starts with a governor.heavy prefix
 wb clean [--dry]                            sweep what workbench.json's clean rules match
-wb schedule [<job>] [--print|--install|--remove] [--at HH:MM|*:MM]
+wb schedule [<job>] [--print|--install|--remove] [--at HH:MM|*:MM|*/N]
 wb config                                   the config in effect
 wb lane <n> [--reset|--remove]              a reused worktree for jobs, on lane-<n>
 wb commit <key> [--title T] [--body B] [--trailer 'K: v']… [--staged] [--onto B] [--no-rebase] [--dry] [--retest]
@@ -213,8 +213,10 @@ Steering is by labels, from the phone, read before each step: removing `go` or `
 comment says so, and `taken:local` is removed, so the Mac takes the next issue. Putting the labels back (and removing
 `needs-author` after a failure) makes the issue a candidate again: when taken, its parked job resumes where it
 stopped, its lane's work restored, with a comment "Repris". A job whose PR is open is not resumed (more work goes
-through the PR: one comment says so, `go` is removed); a research job taken again runs a new study. Every 10 minutes comes next (`.planning/ROADMAP.md`,
-phase 10).
+through the PR: one comment says so, `go` is removed); a research job taken again runs a new study. It runs every 10 minutes: `{ "job": "dispatch", "at": "*/10", "run": "node bin/wb.ts dispatch --take" }` in
+`night` (`at` `*/N` is every N minutes: launchd `StartInterval`, systemd `OnCalendar=*:00/N`), installed with
+`wb schedule dispatch --install`. launchd never starts a second copy while one runs, so a job that builds for an
+hour holds the next runs; with nothing to take, a run prints nothing.
 
 ## Night jobs
 

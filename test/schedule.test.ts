@@ -46,6 +46,21 @@ describe('night jobs: launchd', () => {
     assert.throws(() => plist('/r', 'x', { ...j, at: '*:60' }), /\*:MM/);
     assert.throws(() => plist('/r', 'x', { ...j, at: '**:05' }), /HH:MM/);
   });
+  it("*/N: every N minutes (launchd StartInterval, systemd *:00/N); workbench's own wb dispatch every 10 minutes", () => {
+    const root = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
+    const cfg = loadConfig(root);
+    const job = cfg.night.find((j) => j.job === 'dispatch')!;
+    const text = plist(cfg.root, cfg.name, job);
+    assert.match(text, /<string>local\.workbench\.dispatch<\/string>/);
+    assert.match(text, /&amp;&amp; node bin\/wb\.ts dispatch --take<\/string>/);
+    assert.match(text, /<key>StartInterval<\/key><integer>600<\/integer>/);
+    assert.doesNotMatch(text, /StartCalendarInterval/);
+    const { timer } = systemdUnits('/r', 'x', job);
+    assert.match(timer, /^OnCalendar=\*-\*-\* \*:00\/10:00$/m);
+    assert.match(timer, /^Description=x: dispatch every 10 minutes \(workbench\)$/m);
+    assert.throws(() => plist('/r', 'x', { ...job, at: '*/0' }), /1 to 59/);
+    assert.throws(() => plist('/r', 'x', { ...job, at: '*/60' }), /1 to 59/);
+  });
   it("507's shadow agent, byte for byte, from its workbench.json entry", () => {
     assert.equal(plist('/Users/me/dev/507', '507', shadow), shadowPlist('/Users/me/dev/507'));
     assert.throws(() => plist('/r', '507', { ...shadow, at: '7' }), /HH:MM/);

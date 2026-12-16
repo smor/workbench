@@ -1,6 +1,6 @@
 /**
- * `wb schedule [--print|--install|--remove] [<job>] [--at HH:MM|*:MM]`: the repo's night jobs (workbench.json `night`;
- * `at` HH:MM every day, or *:MM every hour) as
+ * `wb schedule [--print|--install|--remove] [<job>] [--at HH:MM|*:MM|*\/N]`: the repo's night jobs (workbench.json
+ * `night`; `at` HH:MM every day, *:MM every hour, or *\/N every N minutes) as
  * the machine's own scheduler runs them: a launchd agent on macOS, a systemd user timer on Linux.
  *
  * - launchd: `~/Library/LaunchAgents/local.<name>.<job>.plist`, linted with `plutil` before it replaces the old file;
@@ -28,14 +28,33 @@ function hm(at) {
     const m = /^(\d{1,2}|\*):(\d{2})$/.exec(at);
     const h = m?.[1] === '*' ? undefined : Number(m?.[1]), min = Number(m?.[2]);
     if (!m || !((h === undefined || (h >= 0 && h < 24)) && min >= 0 && min < 60))
-        throw new Error(`--at ${at}: HH:MM, or *:MM for every hour`);
+        throw new Error(`--at ${at}: HH:MM, *:MM for every hour, or */N for every N minutes`);
     return [h, min];
 }
-/** "every day at 07:00" or "every hour at :05" */
-export const when = (at) => { const [h, m] = hm(at); const p = (n) => String(n).padStart(2, '0'); return h === undefined ? `every hour at :${p(m)}` : `every day at ${p(h)}:${p(m)}`; };
+/** `*\/N`: every N minutes (1–59), counted from when the agent loads (launchd) or from the hour (systemd) */
+export function every(at) {
+    const m = /^\*\/(\d{1,2})$/.exec(at);
+    if (!m)
+        return undefined;
+    const n = Number(m[1]);
+    if (n < 1 || n > 59)
+        throw new Error(`--at ${at}: */N with N from 1 to 59 (minutes)`);
+    return n;
+}
+/** "every day at 07:00", "every hour at :05" or "every 10 minutes" */
+export const when = (at) => {
+    const n = every(at);
+    if (n !== undefined)
+        return `every ${n} minute${n === 1 ? '' : 's'}`;
+    const [h, m] = hm(at);
+    const p = (x) => String(x).padStart(2, '0');
+    return h === undefined ? `every hour at :${p(m)}` : `every day at ${p(h)}:${p(m)}`;
+};
 /** the launchd agent: a login shell in the repo root runs the command at the hour, low priority, logged */
 export function plist(root, name, j) {
-    const [h, m] = hm(j.at);
+    const n = every(j.at);
+    // launchd never starts a second copy of an agent still running: a long run holds the next ones
+    const start = n !== undefined ? `<key>StartInterval</key><integer>${n * 60}</integer>` : (() => { const [h, m] = hm(j.at); return `<key>StartCalendarInterval</key><dict>${h === undefined ? '' : `<key>Hour</key><integer>${h}</integer>`}<key>Minute</key><integer>${m}</integer></dict>`; })();
     const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
     const log = logOf(root, j);
     return `<?xml version="1.0" encoding="UTF-8"?>
@@ -45,7 +64,7 @@ export function plist(root, name, j) {
   <key>Label</key><string>${esc(launchdLabel(name, j))}</string>
   <key>ProgramArguments</key>
   <array><string>/bin/zsh</string><string>-lc</string><string>cd ${esc(JSON.stringify(root))} &amp;&amp; ${esc(command(j))}</string></array>
-  <key>StartCalendarInterval</key><dict>${h === undefined ? '' : `<key>Hour</key><integer>${h}</integer>`}<key>Minute</key><integer>${m}</integer></dict>
+  ${start}
   <key>StandardOutPath</key><string>${esc(log)}</string>
   <key>StandardErrorPath</key><string>${esc(log)}</string>
   <key>LowPriorityIO</key><true/>
@@ -58,9 +77,10 @@ export function plist(root, name, j) {
 const sdQuote = (s) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%').replace(/\$/g, '$$$$')}"`;
 /** the systemd user service and timer */
 export function systemdUnits(root, name, j) {
-    const [h, m] = hm(j.at);
     const log = logOf(root, j), unit = systemdUnit(name, j);
     const pad = (n) => String(n).padStart(2, '0');
+    const n = every(j.at);
+    const calendar = n !== undefined ? `*-*-* *:00/${pad(n)}:00` : (() => { const [h, m] = hm(j.at); return `*-*-* ${h === undefined ? '*' : pad(h)}:${pad(m)}:00`; })();
     const service = `[Unit]
 Description=${name}: ${j.job} (workbench night job)
 
@@ -77,7 +97,7 @@ IOSchedulingClass=idle
 Description=${name}: ${j.job} ${when(j.at)} (workbench)
 
 [Timer]
-OnCalendar=*-*-* ${h === undefined ? '*' : pad(h)}:${pad(m)}:00
+OnCalendar=${calendar}
 Persistent=true
 Unit=${unit}.service
 
