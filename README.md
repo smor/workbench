@@ -24,6 +24,7 @@ Design: [smor/workbench: design](https://claude.ai/artifact/LsnYwuNGAVcA9ReNjSgt
 | `status`: every repo's dirty trees, unpushed commits and pin drift | here (PR 7) |
 | landing through a PR, for a main that takes nothing without one | here (PR 8) |
 | `tower`: the control tower project follows the issues (#12, phase 1; plan in `.planning/`) | here: steps 1 to 5, run every hour |
+| `dispatch`: a label starts work on the Mac (#12, phase 2; plan in `.planning/`) | step 6: `wb dispatch --dry` shows the queue |
 
 ## Use it in a repo
 
@@ -75,6 +76,7 @@ wb nightly [--ref main] [--forks n] [--no-notify]
 wb sentinels [--offline] [--pull] [--hook] | wb sentinels done <id>
 wb status [--offline] [--hook] [--strict]   every repo on this machine: dirty, unpushed, behind, worktrees, pin drift
 wb tower [--dry]                            the control tower project follows the issues of workbench.json's tower.repos
+wb dispatch [--dry]                         what the Mac takes next: issues labelled ready-for-agent + go by the owner
 ```
 
 ## The line
@@ -176,6 +178,17 @@ What it writes:
   was red, On track otherwise, with one line per job; posted only when it changes.
 
 It reads each job's history line (below, Night jobs): `{at, tip, green, tests, failures, redTests, red}`.
+
+## Dispatch
+
+`wb dispatch` (smor/workbench#12, phase 2, being built) picks the work the Mac does next among the open issues of
+`tower.repos` that the owner (`tower.owner`) labelled both `ready-for-agent` (approved) and `go` (start now). Order:
+Priority P0, P1, P2, P3, none, then the oldest. It skips an issue that carries `taken:local` or `taken:cloud`
+(running), `where:cloud`, `where:owner`, `needs-author`, `blocked`, `parked`, `inspiration` or `experiment`, an
+Effort `milestone` (the issue's Size in AGENTS.md), or whose labels someone else added; `research` is taken (its job is the study, no code). One job
+at a time on the Mac: an open `taken:local` anywhere makes everything wait; `heavy` also waits for a governor slot.
+Today it only prints the queue (`--dry` or not) and says nothing when there is no candidate; taking and building come
+in the next steps (`.planning/ROADMAP.md`, phases 7 to 10).
 
 ## Night jobs
 
