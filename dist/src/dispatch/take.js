@@ -10,9 +10,11 @@
  * line: removing it could drop work), and the failure is returned.
  */
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { ref } from "./queue.js";
 export const zsh = (dir, command) => {
-    const r = spawnSync('/bin/zsh', ['-lc', command], { cwd: dir, encoding: 'utf8', timeout: 120_000 });
+    // a login shell, for the PATH the owner's tools are on; /bin/sh where there is no zsh (a Linux box, CI)
+    const r = spawnSync(existsSync('/bin/zsh') ? '/bin/zsh' : '/bin/sh', ['-lc', command], { cwd: dir, encoding: 'utf8', timeout: 120_000 });
     return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
 };
 /** a word for a POSIX shell: single-quoted */

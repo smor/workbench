@@ -10,6 +10,7 @@
  * line: removing it could drop work), and the failure is returned.
  */
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import type { Dispatch } from '../config.ts';
 import type { DispatchHost } from './host.ts';
 import { ref, type Candidate } from './queue.ts';
@@ -17,7 +18,8 @@ import { ref, type Candidate } from './queue.ts';
 /** runs a command line in a directory, in a login shell (each repo's own pnpm/node setup) */
 export type Shell = (dir: string, command: string) => { status: number | null; stdout: string; stderr: string };
 export const zsh: Shell = (dir, command) => {
-  const r = spawnSync('/bin/zsh', ['-lc', command], { cwd: dir, encoding: 'utf8', timeout: 120_000 });
+  // a login shell, for the PATH the owner's tools are on; /bin/sh where there is no zsh (a Linux box, CI)
+  const r = spawnSync(existsSync('/bin/zsh') ? '/bin/zsh' : '/bin/sh', ['-lc', command], { cwd: dir, encoding: 'utf8', timeout: 120_000 });
   return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
 };
 
