@@ -24,7 +24,7 @@ Design: [smor/workbench: design](https://claude.ai/artifact/LsnYwuNGAVcA9ReNjSgt
 | `status`: every repo's dirty trees, unpushed commits and pin drift | here (PR 7) |
 | landing through a PR, for a main that takes nothing without one | here (PR 8) |
 | `tower`: the control tower project follows the issues (#12, phase 1; plan in `.planning/`) | here: steps 1 to 5, run every hour |
-| `dispatch`: a label starts work on the Mac (#12, phase 2; plan in `.planning/`) | steps 6 and 7: `wb dispatch --dry` shows the queue, `--take` locks the first and queues it |
+| `dispatch`: a label starts work on the Mac (#12, phase 2; plan in `.planning/`) | steps 6 to 8: `wb dispatch --dry` shows the queue, `--take` locks the first, queues it and drives it to a PR |
 
 ## Use it in a repo
 
@@ -193,7 +193,21 @@ posts one comment; if the job or the comment fails, the lock is removed again. W
 its wb is `dispatch` in workbench.json: `{ "machine": "le Mac", "repos": { "smor/nurbs-ts": { "dir": "~/dev/nurbs-ts",
 "wb": "node node_modules/.bin/wb" } } }`; a repo missing there is skipped with its reason (smor/507 today: its own line
 has other job kinds and no `--title`). Two runs by hand at once take the same issue twice at worst (two comments,
-one job); the 10-minute run never overlaps itself. Building the job comes next (`.planning/ROADMAP.md`, phases 8 to 10).
+one job); the 10-minute run never overlaps itself.
+
+Then it drives the job to a PR, with no person: workbench decides each step with the line's own rules
+(`nextStep`, on the repo's line file) and each step is one headless Claude Code session in the lane (`claude -p
+… --permission-mode auto`, the model from the repo's `agents`). The builder works; code runs the repo's check
+(`gate.check`, else `gate.typecheck && gate.affected`) and writes the job's verdict; a new reviewer session reads the
+diff and ends with `{"verdict": …}`; after blocking findings the builder fixes and a new reviewer looks again; a
+pass goes through `wb commit` (the tested commit), is pushed to `issue/<n>-<slug>`, and a PR `Fixes #n` is opened and
+assigned to the owner, with one comment on the issue; `go` and `taken:local` are then removed (the Mac is free, the
+issue is not taken twice). Never a landing, never a merge. No free lane or a paused line: the lock stays and the next
+run drives the job again. One `wb dispatch` at a time (`dispatch.pid` in the governor's folder). A `research` job gets one session, whose
+`findings.md` is posted as one comment. 3 red rounds, a session past 90 minutes (the check: 60), a refused commit or push, or any error: one
+comment with the reason, `needs-author`, the lock removed. Either way the job is parked in the line, and its journal
+is `.cache/workbench/jobs/issue-<n>/dispatch.log` in the repo. Pause, resume and release by labels come next
+(`.planning/ROADMAP.md`, phases 9 and 10).
 
 ## Night jobs
 

@@ -33,7 +33,7 @@ import { check, loadWaiting, markDone, report } from "./sentinels.js";
 import { resolve } from 'node:path';
 import { describeStatus, status } from "./status.js";
 import { tower } from "./tower/index.js";
-import { dispatch } from "./dispatch/index.js";
+import { dispatch, dispatchAndDrive } from "./dispatch/index.js";
 const USAGE = `usage: wb <load|run|clean|schedule|config> …
   wb load
   wb run [--heavy] [--label L] -- <cmd…>
@@ -276,7 +276,7 @@ ${r.message ?? r.error ?? ''}`);
                 console.error(`wb dispatch: unknown ${odd.join(' ')} (usage: wb dispatch [--dry|--take])`);
                 return 2;
             }
-            return dispatch(cfg, { dry: !!flags.dry, take: !!flags.take });
+            return flags.take && !flags.dry ? dispatchAndDrive(cfg, { take: true }) : dispatch(cfg, { dry: !!flags.dry });
         }
         case 'tree':
             console.log(L.worktreeTree(cwd));
