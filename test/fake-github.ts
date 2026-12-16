@@ -149,3 +149,23 @@ export function nightAnswers(repo: string, o: { label?: boolean; pinned?: number
     closed: { nodes: (o.issues ?? []).filter((i) => i.state === 'CLOSED').map((i) => node(repo, i)) },
   } } } };
 }
+
+/** an issue labelled `go` for `wb dispatch`; `by` says who added each label (default: smor added every one) */
+export type FakeCandidate = { number: number; title?: string; labels: string[]; priority?: string; effort?: string; created?: string; by?: Record<string, string>; removed?: string[] };
+
+/** the DispatchCandidates answer for a repo: its `go` issues, and the numbers of its open `taken:local` issues */
+export function dispatchAnswers(repo: string, issues: FakeCandidate[], taken: number[] = []): Record<string, unknown> {
+  return { [`DispatchCandidates:${repo}`]: { data: { repository: {
+    go: { nodes: issues.map((i) => ({
+      number: i.number, title: i.title ?? `Issue ${i.number}`, createdAt: i.created ?? '2026-12-10T09:00:00Z',
+      labels: { nodes: i.labels.map((name) => ({ name })) },
+      issueFieldValues: { nodes: [...(i.priority ? [{ name: i.priority, field: { name: 'Priority' } }] : []), ...(i.effort ? [{ name: i.effort, field: { name: 'Effort' } }] : []), {}] },
+      timelineItems: { nodes: [
+        ...i.labels.map((l) => ({ __typename: 'LabeledEvent', label: { name: l }, actor: { login: i.by?.[l] ?? 'smor' } })),
+        ...(i.removed ?? []).map((l) => ({ __typename: 'UnlabeledEvent', label: { name: l }, actor: { login: 'smor' } })),
+        { __typename: 'LabeledEvent', label: null, actor: null },
+      ] },
+    })) },
+    taken: { nodes: taken.map((number) => ({ number })) },
+  } } } };
+}

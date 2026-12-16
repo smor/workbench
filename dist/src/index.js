@@ -15,3 +15,4 @@ export * as nightly from "./nightly.js";
 export * as sentinels from "./sentinels.js";
 export * as status from "./status.js";
 export * as tower from "./tower/index.js";
+export * as dispatch from "./dispatch/index.js";

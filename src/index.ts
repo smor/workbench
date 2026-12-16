@@ -15,3 +15,4 @@ export * as nightly from './nightly.ts';
 export * as sentinels from './sentinels.ts';
 export * as status from './status.ts';
 export * as tower from './tower/index.ts';
+export * as dispatch from './dispatch/index.ts';
