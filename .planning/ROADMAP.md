@@ -1,4 +1,4 @@
-# Roadmap: control tower, phase 1 (`wb tower`)
+# Roadmap: control tower, phase 1 (`wb tower`), done 2026-12-15
 
 Milestone: smor/workbench#12, phase 1 only. Five GSD phases, built one after the other (1 agent on the Mac). Each
 phase is **one small PR to main from a short branch** cut from main once the previous phase is merged (the owner's
@@ -60,7 +60,67 @@ changes it would make (none yet), through one plan/apply core that every later p
 3. README: a "Control tower" section; the status table names the five tower PRs.
 4. The acceptance command passes on the Mac; the owner checks "Nuits" and "À moi" from the phone.
 
-## After this milestone part
+# Roadmap: control tower, phase 2 (`wb dispatch`)
 
-#12 phases 2 (`wb dispatch`), 3 (cloud), 4 (phone page) and 5 (rules) get their own plan, in the same way, once
-phase 1 is merged.
+Planned 2026-12-16, once phase 1 was on main (#19 to #23). Same rule: one small PR per GSD phase, from a short branch
+cut from main, built one after the other (1 agent on the Mac). Nothing starts an agent before phase 8; nothing runs by
+itself before phase 10.
+
+| Phase | Branch | Requirements | What the owner gets when it merges | Size |
+| --- | --- | --- | --- | --- |
+| 6. The queue: `wb dispatch --dry` | `wb/dispatch-6-queue` | DISPATCH-01 to 04 | `wb dispatch --dry` lists, in order, what the Mac would take, and why each other issue waits | ~400 lines with tests |
+| 7. Take: the lock, the comment, the line job | `wb/dispatch-7-take` | DISPATCH-05 | `wb dispatch --take` locks the first issue (`taken:local`, one comment) and queues it in its repo's line; nothing builds yet | ~250 |
+| 8. Drive: headless agents to a PR | `wb/dispatch-8-drive` | DISPATCH-06 | `wb dispatch` builds the job to a PR (`Fixes #n`) with a fresh review, no person in the loop | ~450 |
+| 9. Steer: park, resume, release | `wb/dispatch-9-steer` | DISPATCH-07, 08 | removing `go` from the phone parks the job; adding it back resumes it; the lock goes on failure or merge | ~250 |
+| 10. Every 10 minutes, and the end-to-end check | `wb/dispatch-10-schedule` | DISPATCH-09 | `local.workbench.dispatch` runs every 10 minutes; README; the owner's phone check | ~150 |
+
+## Phase details (part 2)
+
+### Phase 6: The queue
+**Goal:** one pure function says which issue the Mac takes next and why the others wait; `--dry` prints it.
+**Depends on:** phase 1's TowerHost and fake GitHub (reused); the labels of 2026-12-16.
+**Success criteria:**
+1. Order: P0, P1, P2, P3, no Priority; then the oldest.
+2. Every skip reason of DISPATCH-02 and 03 has its line, e.g. "smor/507#58: waits, where:cloud".
+3. A label added by another login than `tower.owner` starts nothing (timeline read per candidate only).
+
+### Phase 7: Take
+**Goal:** taking is one atomic-looking step: lock first, then comment, then the line job; a second dispatcher run
+sees the lock and takes nothing.
+**Depends on:** phase 6.
+**Success criteria:**
+1. `taken:local` added before anything else; if the comment or the line job fails, the lock is removed again and
+   the failure printed.
+2. The job is in the repo's own line (that repo's pinned wb, from `dispatch.repos`), kind `issue` or `research`.
+
+### Phase 8: Drive
+**Goal:** a taken job reaches a PR with no person in the loop, under the line's rules (fresh reviewer, gate, check).
+**Depends on:** phase 7.
+**Success criteria:**
+1. Each `wb line next` step runs `claude -p` in the lane with the step's prompt and model (`agents`), one agent per
+   step, the reviewer always a new session.
+2. Review passed: `wb commit` in the lane, a branch `issue/<n>-<slug>`, a PR `Fixes #n` assigned to smor (draft
+   from the first commit, ready when the review passed). No landing PR, no merge.
+3. A `research` job: the findings posted as one comment on the issue, `needs-author` added, no PR.
+
+### Phase 9: Steer
+**Goal:** the phone steers a running job with labels alone.
+**Depends on:** phase 8.
+**Success criteria:**
+1. `go` or `ready-for-agent` removed, or `parked` added: the job parks at its next step (`wb line park`), one comment,
+   `taken:local` removed.
+2. `go` added back: the job resumes on its lane, `taken:local` back, one comment.
+3. Failure (an agent exits non-zero, the gate stays red after the fix limit): one comment with the reason,
+   `taken:local` removed, `needs-author` added. PR merged or closed: `taken:local` removed.
+
+### Phase 10: Every 10 minutes
+**Goal:** it runs by itself and says nothing when there is nothing to do.
+**Depends on:** phase 9.
+**Success criteria:**
+1. `night` gets `{ "job": "dispatch", "at": "*/10" }` (every 10 minutes; `wb schedule` learns it like `*:MM`).
+2. README: a "Dispatch" section; the status table.
+3. The owner's check from #12 ("How you'll check it", 2 and 3) on a throwaway issue in smor/workbench.
+
+## After this part
+
+#12 phases 3 (the cloud takes `where:cloud`), 4 (phone page) and 5 (rules) get their own plan once phase 2 is merged.
