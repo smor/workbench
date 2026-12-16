@@ -1,12 +1,14 @@
-# Control tower: phase 1, `wb tower`
+# Control tower: phase 1 (`wb tower`) and phase 2 (`wb dispatch`)
 
 ## What this is
 
 Phase 1 of smor/workbench#12 (P0 milestone "Control tower"): a command, `wb tower`, run on the owner's Mac at the
 end of each night and on demand, that makes GitHub project 3 ("Tour de contrôle",
 https://github.com/users/smor/projects/3) follow the issues of smor/nurbs-ts, smor/507 and smor/workbench, and makes
-the nights visible there. Phases 2 to 5 of #12 (`wb dispatch`, the cloud dispatcher, the phone page, the rules) are
-not planned here.
+the nights visible there. Phase 2 (planned 2026-12-16): `wb dispatch`, run every 10 minutes on the Mac, takes the
+first issue the owner labelled `ready-for-agent` + `go` (not `where:cloud`), locks it with `taken:local` and builds
+it to a PR with headless agents, one at a time. Phases 3 to 5 of #12 (the cloud dispatcher, the phone page, the
+rules) are not planned here.
 
 ## Core value
 

@@ -23,3 +23,31 @@ pnpm typecheck && pnpm test && pnpm build && git diff --exit-code dist/ && wb to
 
 passes on the Mac against the real project, and the owner sees in the GitHub app: "Nuits" with three lines dated
 today, green or red, and "À moi" listing what waits for the owner.
+
+# Requirements: `wb dispatch` (smor/workbench#12, phase 2)
+
+Points 8 to 14 of #12, with the owner's decisions of 2026-12-15 (`ready-for-agent` is the visa, `go` the start,
+`taken:local` / `taken:cloud` the lock, 1 agent on the Mac) and 2026-12-16 (`research` is taken like any task; the
+`where:*` and `heavy` labels exist in the three repos).
+
+| ID | #12 | Requirement | Proven by |
+| --- | --- | --- | --- |
+| DISPATCH-01 | 9 | Reads the open issues of `tower.repos` that carry both `ready-for-agent` and `go`, in Priority order (P0, P1, P2, P3, none; then oldest), Priority from the issue-field REST API. | `test/dispatch.test.ts`: P0 before P1 before an older P2; no Priority last |
+| DISPATCH-02 | 10 | Takes an issue only if the timeline shows smor added both `ready-for-agent` and `go` (the last add of each), and it carries none of `where:cloud`, `where:owner`, `blocked`, `needs-author`, `parked`, `inspiration`, `experiment`, `taken:local`, `taken:cloud`. `research` is taken (no code, findings only). | one case per skip reason; a label added by another login starts nothing |
+| DISPATCH-03 | 11 | At most one job in progress on the Mac across the repos (issues carrying `taken:local`); a `heavy` issue also waits for a governor slot. | the second waits with its reason; `heavy` waits when the slots are full |
+| DISPATCH-04 | 14 | `wb dispatch --dry` prints the queue in order and the reason each other issue is skipped, and writes nothing. | the fake records no write under `--dry` |
+| DISPATCH-05 | 12 | On take: label `taken:local`, one comment (machine, lane, session id, local time), a job queued in that repo's line (`wb line add issue-<n> --kind <kind> --title …`). | one comment per take; the line has the job |
+| DISPATCH-06 | 12 | The job is driven without a person: each step `wb line next` prints is run as a headless Claude Code agent in the lane (builder, then a fresh reviewer), until the review passes; then a branch and a PR `Fixes #n` (draft as soon as there is a commit), never a landing PR, never a merge. A `research` job ends with its findings in the issue and no PR. | a fake agent runner: build → review blocking → fix → review pass → PR; the PR body starts with `Fixes #n` |
+| DISPATCH-07 | 13 | Removing `go` or `ready-for-agent`, or adding `parked`, parks the job at its next step with one comment and removes `taken:local`; adding `go` back resumes it and puts `taken:local` back. | park at the next step, resume, one comment each |
+| DISPATCH-08 | 12 | `taken:local` is removed when the job fails (one comment with the reason), or its PR is merged or closed. | removed on failure, merge and close |
+| DISPATCH-09 | 8 | A launchd job every 10 minutes (`wb schedule`, `at` every 10 minutes), quiet when there is nothing to do. | `wb schedule --print dispatch`; a run with an empty queue prints nothing |
+
+## Acceptance of the part (from #12)
+
+```
+pnpm typecheck && pnpm test && pnpm build && git diff --exit-code dist/ && wb tower --dry && wb dispatch --dry
+```
+
+passes, and the owner, from the phone: a small P0 test issue with `ready-for-agent` and `go` gets a "taken" comment
+within 10 minutes and a PR within the hour; removing `go` from a running issue stops it at its next step, adding it
+back resumes it.
