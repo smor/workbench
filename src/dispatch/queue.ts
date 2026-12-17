@@ -7,6 +7,7 @@
  *   labels below; `research` is taken like any task (the owner's decision, 2026-12-16): its job is the study.
  * - Order: Priority P0, P1, P2, P3, none; then the oldest; then the order of `tower.repos`.
  * - A `milestone` (the Effort issue field, the issue's Size in AGENTS.md) is not taken: it is planned in phases with GSD and built phase by phase (AGENTS.md).
+ * - An issue with an open PR (`Fixes #n`, or the job's own branch) is not taken: its work waits for the owner's merge (#36).
  * - One issue carrying `taken:local` anywhere: the Mac is busy and every candidate waits (1 agent on the Mac, the
  *   owner's decision of 2026-12-15). A `heavy` issue also waits while the governor has no free slot.
  */
@@ -22,6 +23,8 @@ export type Candidate = {
   created: string;
   /** who added each label the last time it was added, and whether it was removed since */
   labelledBy: Record<string, string | undefined>;
+  /** an open PR for this issue, by dispatch or by hand (host.ts `prFor`): the issue is not taken again (#36) */
+  pr?: { number: number; url: string };
 };
 
 export type Wait = { candidate: Candidate; reason: string };
@@ -57,7 +60,8 @@ export function queue(candidates: Candidate[], o: { owner: string; repos: string
     const skip = SKIP.find(([l]) => c.labels.includes(l));
     const by = ['ready-for-agent', 'go'].map((l) => [l, c.labelledBy[l]] as const).find(([, who]) => who !== o.owner);
     const byWhom = by && (by[1] ? `${by[0]} was added by ${by[1]}, not ${o.owner}` : `who added ${by[0]} is not in its last 100 label events, or it was removed`);
-    const reason = skip ? skip[1]
+    const reason = c.pr ? `PR ${c.pr.url} is open for it (it waits for your merge)`
+      : skip ? skip[1]
       : o.local && !o.local.includes(c.repo) ? `${c.repo} is not in dispatch.repos (no checkout or wb for it here)`
       : c.effort === 'milestone' ? 'Effort milestone (planned with GSD, one phase at a time)'
       : byWhom ? byWhom

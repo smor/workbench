@@ -213,7 +213,12 @@ Steering is by labels, from the phone, read before each step: removing `go` or `
 comment says so, and `taken:local` is removed, so the Mac takes the next issue. Putting the labels back (and removing
 `needs-author` after a failure) makes the issue a candidate again: when taken, its parked job resumes where it
 stopped, its lane's work restored, with a comment "Repris". A job whose PR is open is not resumed (more work goes
-through the PR: one comment says so, `go` is removed); a research job taken again runs a new study. It runs every 10 minutes: `{ "job": "dispatch", "at": "*/10", "run": "node bin/wb.ts dispatch --take" }` in
+through the PR: one comment says so, `go` is removed); a research job taken again runs a new study. An issue that
+already has an open PR (its body says `Fixes #n`, `Closes #n` or `Resolves #n`, or its branch is `issue/<n>-…` or
+`parked/issue-<n>`) is never taken: the queue says which PR it waits for. When its job was parked here (a failure, a
+pause) and the PR was opened by hand, `--take` parks the job on that PR as if dispatch had opened it, removes
+`needs-author` and `taken:local`, and posts one comment (#36). `wb line ls` shows the questions with `?`, then the
+jobs waiting for their PR's merge with `↗`. It runs every 10 minutes: `{ "job": "dispatch", "at": "*/10", "run": "node bin/wb.ts dispatch --take" }` in
 `night` (`at` `*/N` is every N minutes: launchd `StartInterval`, systemd `OnCalendar=*:00/N`), installed with
 `wb schedule dispatch --install`. launchd never starts a second copy while one runs, so a job that builds for an
 hour holds the next runs; with nothing to take, a run prints nothing.

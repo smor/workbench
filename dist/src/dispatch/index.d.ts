@@ -6,7 +6,7 @@ import { type AgentRun } from './drive.ts';
 export * from './queue.ts';
 export * from './take.ts';
 export { drive, steered, prompts, verdictOf, checkCommand, prBranch, slug, claude, MAX_ROUNDS, CHECK_MS, PUSH_MS, type AgentRun, type DriveResult } from './drive.ts';
-export { githubDispatch, labelledBy, parseCandidates, CANDIDATES_QUERY } from './host.ts';
+export { githubDispatch, labelledBy, parseCandidates, prFor, CANDIDATES_QUERY, type OpenPr } from './host.ts';
 export type DispatchOptions = {
     dry?: boolean;
     take?: boolean;
@@ -31,3 +31,10 @@ export declare function dispatchAndDrive(cfg: Pick<Config, 'tower' | 'governor' 
  * that found no free lane, or that stopped). Parked, landed or skipped: nothing to resume (phase 9 releases those).
  */
 export declare function resumable(busy: string, dispatch: NonNullable<Config['dispatch']>): Candidate | undefined;
+/**
+ * A job of this line (parked by a failure or a pause, or still queued or running) whose issue has an open PR opened
+ * outside dispatch, by hand (#36): the job is parked on that PR, as when dispatch opens its own (its question names the PR, so `wb line ls` shows the PR and
+ * drive.ts never runs it again), `needs-author` and `taken:local` are removed, and one comment names the PR.
+ * Once only: a job already parked on a PR is left as it is.
+ */
+export declare function settled(c: Candidate, dispatch: NonNullable<Config['dispatch']>, host: DispatchHost, log: (s: string) => void): Promise<boolean>;

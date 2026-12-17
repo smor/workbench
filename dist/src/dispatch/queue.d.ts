@@ -7,6 +7,7 @@
  *   labels below; `research` is taken like any task (the owner's decision, 2026-12-16): its job is the study.
  * - Order: Priority P0, P1, P2, P3, none; then the oldest; then the order of `tower.repos`.
  * - A `milestone` (the Effort issue field, the issue's Size in AGENTS.md) is not taken: it is planned in phases with GSD and built phase by phase (AGENTS.md).
+ * - An issue with an open PR (`Fixes #n`, or the job's own branch) is not taken: its work waits for the owner's merge (#36).
  * - One issue carrying `taken:local` anywhere: the Mac is busy and every candidate waits (1 agent on the Mac, the
  *   owner's decision of 2026-12-15). A `heavy` issue also waits while the governor has no free slot.
  */
@@ -21,6 +22,11 @@ export type Candidate = {
     created: string;
     /** who added each label the last time it was added, and whether it was removed since */
     labelledBy: Record<string, string | undefined>;
+    /** an open PR for this issue, by dispatch or by hand (host.ts `prFor`): the issue is not taken again (#36) */
+    pr?: {
+        number: number;
+        url: string;
+    };
 };
 export type Wait = {
     candidate: Candidate;

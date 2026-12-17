@@ -1,6 +1,7 @@
 /**
  * What `wb dispatch` reads from GitHub, through `gh` (the owner's user token on the Mac): per repo, the open issues
- * labelled `go` with their labels, Priority and who added each label, and the open issues carrying `taken:local`.
+ * labelled `go` with their labels, Priority and who added each label, the open issues carrying `taken:local`, and the
+ * open PRs (to find the one that already carries an issue's work, #36).
  * One GraphQL call per repo (#12 said the REST issue-field API: GraphQL gives the same values in one call).
  */
 import { gh } from "../forge.js";
@@ -23,8 +24,20 @@ export const CANDIDATES_QUERY = `query DispatchCandidates($owner: String!, $name
       } }
     } }
     taken: issues(first: 20, labels: ["taken:local"], states: OPEN) { nodes { number } }
+    pulls: pullRequests(first: 100, states: OPEN) { nodes { number url headRefName body } }
   }
 }`;
+/**
+ * The open PR that carries an issue's work (#36): one whose body closes it (`Fixes #n`, `Closes: #n`, `Resolves owner/repo#n`,
+ * any case), or whose head branch is the one dispatch pushes (`issue/<n>-…`) or the one a parked job keeps
+ * (`parked/issue-<n>`). A PR opened by hand for a job dispatch parked is found the same way as dispatch's own.
+ */
+export function prFor(n, prs, repo = '') {
+    const own = repo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const closes = new RegExp(`\\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?):?\\s+(?:${own ? `${own}|` : ''})?#${n}\\b`, 'i');
+    const p = prs.find((x) => x.headRefName.startsWith(`issue/${n}-`) || x.headRefName === `parked/issue-${n}` || closes.test(x.body ?? ''));
+    return p ? { number: p.number, url: p.url } : undefined;
+}
 /** who added each label the last time, undefined when it was removed after (or never seen in the last 100 events) */
 export function labelledBy(events) {
     const out = {};
@@ -45,11 +58,12 @@ export function parseCandidates(repo, answer) {
     const r = a.data?.repository;
     if (!r)
         throw new ReadError(`${repo}: not found`);
+    const prs = r.pulls?.nodes ?? [];
     return {
         candidates: r.go.nodes.map((i) => {
             const field = (n) => i.issueFieldValues?.nodes.find((v) => v.field?.name === n)?.name;
-            const priority = field('Priority'), effort = field('Effort');
-            return { repo, number: i.number, title: i.title, created: i.createdAt, labels: i.labels.nodes.map((l) => l.name), labelledBy: labelledBy(i.timelineItems.nodes), ...(priority ? { priority } : {}), ...(effort ? { effort } : {}) };
+            const priority = field('Priority'), effort = field('Effort'), pr = prFor(i.number, prs, repo);
+            return { repo, number: i.number, title: i.title, created: i.createdAt, labels: i.labels.nodes.map((l) => l.name), labelledBy: labelledBy(i.timelineItems.nodes), ...(priority ? { priority } : {}), ...(effort ? { effort } : {}), ...(pr ? { pr } : {}) };
         }).filter((c) => c.labels.includes('ready-for-agent')),
         running: r.taken.nodes.map((n) => n.number),
     };
