@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../src/config.ts';
 import { describe as describeLine, loadLine, saveLine } from '../src/line.ts';
 import { tmp } from './helpers.ts';
+import { readCost } from '../src/cost.ts';
 import { describe, it } from 'node:test';
 import type { Tower } from '../src/config.ts';
 import { CHECK_MS, checkCommand, dispatch, dispatchAndDrive, prFor, failure, drive, githubDispatch, labelledBy, lineAdd, prBranch, queue, resumable, sq, steered, PUSH_MS, take, takenComment, verdictOf, zsh, type AgentRun, type Candidate, type Shell } from '../src/dispatch/index.ts';
@@ -226,6 +227,8 @@ describe('wb dispatch: driving a taken job to its PR', () => {
     // what its agents used, read back by git as trailers: two builder rounds, two reviews; the job changed docs/ (#41)
     const trailers = spawnSync('git', ['interpret-trailers', '--parse'], { input: body, encoding: 'utf8' }).stdout.split('\n').filter((l) => l.startsWith('Agent-Cost: '));
     assert.deepEqual(trailers, ['Agent-Cost: builder opus in=200 out=400 cache-read=2000 cache-write=100 usd=1.000 min=2.0 kind=docs', 'Agent-Cost: reviewer sonnet in=20 out=40 cache-read=600 cache-write=0 usd=0.200 min=1.0 kind=docs']);
+    // carried by its commit: the job's file is set aside, so a later job of #5 starts at 0
+    assert.deepEqual(readCost(w.r.root, 'issue-5'), []);
     assert.equal(w.gh.length, 1);
     assert.match(w.gh[0]!, /^gh pr create --repo 'smor\/a' --base 'main' --head 'issue\/5-add-the-b-page' --title 'Add the b page' --body 'Fixes #5\n\n## Changes\ndone\n\n## Tests\n- `true \&\& test -f docs\/b.md` green on the tree [0-9a-f]{40}/);
     assert.match(w.gh[0]!, / --assignee 'smor'$/);

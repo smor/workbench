@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { describe, it } from 'node:test';
-import { costCommits, costReport, costTrailers, kindOf, parseCost, readCost, recordCost, usageOf } from '../src/cost.ts';
+import { closeCost, costCommits, costNote, costReport, costTrailers, kindOf, parseCost, readCost, recordCost, usageOf } from '../src/cost.ts';
 import { problems } from '../src/config.ts';
 import { repo, tmp } from './helpers.ts';
 
@@ -43,6 +43,11 @@ describe('wb cost: what one agent session used', () => {
     assert.deepEqual(parseCost(t[0]!.slice('Agent-Cost: '.length)), { role: 'builder', model: 'claude-opus-5-5', kind: 'kernel', in: 2000, out: 5000, cacheRead: 40000, cacheWrite: 9000, usd: 2, min: 2 });
     assert.equal(parseCost('builder opus in=x'), undefined);
     assert.deepEqual(readCost(root, 'issue-6'), []);
+    // a job that ends without a commit says the same lines in its comment; once carried, the next job starts at 0
+    assert.equal(costNote(readCost(root, 'issue-5'), 'research'), `\n\nCe que ses agents ont utilisé jusqu'ici :\n\n\`\`\`\n${costTrailers(readCost(root, 'issue-5'), 'research').join('\n')}\n\`\`\``);
+    assert.equal(costNote([], 'research'), '');
+    closeCost(root, 'issue-5');
+    assert.deepEqual(readCost(root, 'issue-5'), []);
   });
 
   it('the kind of work: the kind most changed files belong to, the configured order breaking ties; none: code', () => {

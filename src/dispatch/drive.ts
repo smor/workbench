@@ -31,7 +31,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { commitJob, retestJob } from '../commit.ts';
-import { costTrailers, kindOf as workKind, readCost, recordCost, usageOf, type Usage } from '../cost.ts';
+import { closeCost, costNote, costTrailers, kindOf as workKind, readCost, recordCost, usageOf, type Usage } from '../cost.ts';
 import { loadConfig, type Config } from '../config.ts';
 import { fill, gitIn } from '../git.ts';
 import { lanePath } from '../lanes.ts';
@@ -138,7 +138,7 @@ async function steps(c: Candidate, where: { dir: string; wb: string }, d: DriveD
     note(`failed: ${error}`);
     try { await L.withLineLock(cfg, () => { const l = L.loadLine(cfg); const j = jobIn(l); if (j) { j.question = `wb dispatch: ${error}`; L.setStage(j, 'parked', j.question); } L.saveLine(cfg, l); }); } catch (e) { note(`parking the job: ${e instanceof Error ? e.message : String(e)}`); }
     const steps = [
-      () => d.host.comment(c.repo, c.number, `Échec de \`wb dispatch\` : ${error}\n\nLe job \`${key}\` est en pause dans la ligne de ${c.repo} ; son journal : \`${logFile}\`.`),
+      () => d.host.comment(c.repo, c.number, `Échec de \`wb dispatch\` : ${error}\n\nLe job \`${key}\` est en pause dans la ligne de ${c.repo} ; son journal : \`${logFile}\`.${costNote(readCost(cfg.root, key), 'unfinished')}`),
       () => d.host.addLabel(c.repo, c.number, 'needs-author'),
       () => d.host.removeLabel(c.repo, c.number, 'taken:local'),
     ];
@@ -211,7 +211,8 @@ async function steps(c: Candidate, where: { dir: string; wb: string }, d: DriveD
       if (!existsSync(findings)) return fail('the research agent wrote no findings.md');
       const text = readFileSync(findings, 'utf8').trim();
       try {
-        d.host.comment(c.repo, c.number, `Résultats de la recherche (\`wb dispatch\`, job \`${key}\`) :\n\n${text.slice(0, 60_000)}`);
+        d.host.comment(c.repo, c.number, `Résultats de la recherche (\`wb dispatch\`, job \`${key}\`) :\n\n${text.slice(0, 60_000)}${costNote(readCost(cfg.root, key), 'research')}`);
+        closeCost(cfg.root, key);
         d.host.addLabel(c.repo, c.number, 'needs-author');
         d.host.removeLabel(c.repo, c.number, 'go');
         d.host.removeLabel(c.repo, c.number, 'taken:local');
@@ -257,7 +258,8 @@ async function steps(c: Candidate, where: { dir: string; wb: string }, d: DriveD
     if (s.action === 'commit' || s.action === 'land') {
       j = jobIn(L.loadLine(cfg))!;
       // what its agents used so far, with its kind of work from the files it changes (#41)
-      const g = gitIn(dir), files = [...g('diff', '--name-only', cfg.main).stdout.split('\n'), ...g('ls-files', '--others', '--exclude-standard').stdout.split('\n')].filter(Boolean);
+      const g = gitIn(dir), base = g('merge-base', cfg.main, 'HEAD').stdout.trim() || cfg.main;
+      const files = [...g('diff', '--name-only', base).stdout.split('\n'), ...g('ls-files', '--others', '--exclude-standard').stdout.split('\n')].filter(Boolean);
       const cost = costTrailers(readCost(cfg.root, key), workKind(files, cfg.cost.kinds));
       const r = commitJob({ cfg, dir, key, title: `${c.title} (Fixes #${c.number})`, body: L.commitBody(j), trailers: [`Workbench-Job: ${key}`, `Task: ${c.repo}#${c.number}`, ...cost] });
       if (!r.ok) {
@@ -295,6 +297,7 @@ async function steps(c: Candidate, where: { dir: string; wb: string }, d: DriveD
       const url = pr.stdout.trim().split('\n').find((x) => x.startsWith('https://'));
       if (pr.status !== 0 || !url) return fail(`opening the PR: ${failure(pr, { lines: 3 })}`);
       note(`PR ${url}`);
+      closeCost(cfg.root, key);
       // the Mac is free again, and `go` is spent: the issue is not taken twice; the PR waits for the owner
       for (const [what, w] of [['the comment', () => d.host.comment(c.repo, c.number, `\`wb dispatch\` a ouvert ${url} (job \`${key}\`, construit et relu par des agents). À toi de la relire et de la fusionner.`)], ['removing go', () => d.host.removeLabel(c.repo, c.number, 'go')], ['removing taken:local', () => d.host.removeLabel(c.repo, c.number, 'taken:local')]] as const) {
         try { w(); } catch (e) { note(`after the PR, ${what}: ${e instanceof Error ? e.message : String(e)}`); }

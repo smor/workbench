@@ -11,10 +11,15 @@
  * - `wb cost [--month YYYY-MM] [--ref main]` sums the trailers on main's history for one month: per issue (`Task:`),
  *   per kind, per model and per merged PR.
  *
- * Limit: only jobs workbench runs are measured. Work done in an interactive or cloud session leaves no trailer, so the
- * month's report is a floor of the bill, and says so.
+ * Limits, said in the report too: it is a floor of the bill.
+ * - Only jobs workbench runs are measured: work done in an interactive or a cloud session leaves no trailer.
+ * - Only jobs that reach a commit on main are summed. A research job, a failed job and a job whose PR is closed unmerged
+ *   end without one: their use is written in their issue comment (`costNote`), which the report does not read.
+ * - A session killed at its time limit returns no answer, so its use is unknown.
+ * - "Per merged PR" knows a PR from its merge commit (`Merge pull request #n`) or a squash's `(#n)`; a commit merged by
+ *   rebase shows as "(not merged by a PR)".
  */
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { gitIn } from './git.ts';
 
@@ -74,6 +79,18 @@ export function costTrailers(lines: CostLine[], kind: string): string[] {
     by.set(k, { role: cur.role, u: add(cur.u, l) });
   }
   return [...by.values()].map(({ role, u }) => `Agent-Cost: ${word(role)} ${word(u.model)} in=${u.in} out=${u.out} cache-read=${u.cacheRead} cache-write=${u.cacheWrite} usd=${u.usd.toFixed(3)} min=${(u.ms / 60000).toFixed(1)} kind=${word(kind)}`);
+}
+
+/** a job's cost so far, for an issue comment: the same lines as its trailers, for the jobs that end without a commit */
+export function costNote(lines: CostLine[], kind: string): string {
+  const t = costTrailers(lines, kind);
+  return t.length ? `\n\nCe que ses agents ont utilisé jusqu'ici :\n\n\`\`\`\n${t.join('\n')}\n\`\`\`` : '';
+}
+
+/** the job's use is carried (by its commit or its comment): set aside, so a later job of the same issue starts at 0 */
+export function closeCost(root: string, key: string, at = new Date()): void {
+  const f = costFile(root, key);
+  try { renameSync(f, f.replace(/\.jsonl$/, `.${at.toISOString().replace(/[:.]/g, '-')}.jsonl`)); } catch { /* none */ }
 }
 
 export type Cost = { role: string; model: string; kind: string; in: number; out: number; cacheRead: number; cacheWrite: number; usd: number; min: number };
@@ -142,12 +159,13 @@ type Sum = { usd: number; tokens: number; min: number; jobs: number };
 /** the month's report, in Markdown: the totals, then per issue, kind, model and merged PR, most expensive first */
 export function costReport(commits: Commit[], month: string): string {
   const groups: Record<string, Map<string, Sum>> = { issue: new Map(), kind: new Map(), model: new Map(), 'merged PR': new Map() };
-  const total: Sum = { usd: 0, tokens: 0, min: 0, jobs: commits.length };
+  const counted = commits.filter((m) => m.costs.length);
+  const total: Sum = { usd: 0, tokens: 0, min: 0, jobs: counted.length };
   const put = (g: Map<string, Sum>, k: string, c: Cost, job: boolean) => {
     const s = g.get(k) ?? { usd: 0, tokens: 0, min: 0, jobs: 0 };
     g.set(k, { usd: s.usd + c.usd, tokens: s.tokens + c.in + c.out + c.cacheRead + c.cacheWrite, min: s.min + c.min, jobs: s.jobs + (job ? 1 : 0) });
   };
-  for (const m of commits) {
+  for (const m of counted) {
     const seen = { issue: false, kind: new Set<string>(), model: new Set<string>(), pr: false };
     for (const c of m.costs) {
       total.usd += c.usd; total.tokens += c.in + c.out + c.cacheRead + c.cacheWrite; total.min += c.min;
@@ -159,7 +177,7 @@ export function costReport(commits: Commit[], month: string): string {
   }
   const usd = (x: number) => `$${x.toFixed(2)}`;
   const out = [`# Agent cost, ${month}`, '', `${total.jobs} job commit${total.jobs === 1 ? '' : 's'} · ${usd(total.usd)} · ${(total.tokens / 1e6).toFixed(2)} M tokens · ${(total.min / 60).toFixed(1)} h of agent time`, '',
-    'Only the jobs workbench ran carry `Agent-Cost:` trailers: work done in other sessions is not counted, so this is a floor of the bill.', ''];
+    'This is a floor of the bill. Only jobs workbench ran and that reached main carry `Agent-Cost:` trailers: work done in other sessions, research jobs, failed jobs, unmerged PRs and sessions killed at their time limit are not counted. A commit merged by rebase shows as "(not merged by a PR)".', ''];
   for (const [name, g] of Object.entries(groups)) {
     out.push(`## Per ${name}`, '', `| ${name} | cost | tokens | agent time | jobs |`, '|---|---:|---:|---:|---:|');
     for (const [k, s] of [...g.entries()].sort((a, b) => b[1].usd - a[1].usd || a[0].localeCompare(b[0]))) out.push(`| ${k} | ${usd(s.usd)} | ${(s.tokens / 1e6).toFixed(2)} M | ${s.min.toFixed(0)} min | ${s.jobs} |`);

@@ -22,6 +22,10 @@ export declare function recordCost(root: string, key: string, role: string, use:
 export declare function readCost(root: string, key: string): CostLine[];
 /** the job's `Agent-Cost:` trailers: one per role and model, in the order first used */
 export declare function costTrailers(lines: CostLine[], kind: string): string[];
+/** a job's cost so far, for an issue comment: the same lines as its trailers, for the jobs that end without a commit */
+export declare function costNote(lines: CostLine[], kind: string): string;
+/** the job's use is carried (by its commit or its comment): set aside, so a later job of the same issue starts at 0 */
+export declare function closeCost(root: string, key: string, at?: Date): void;
 export type Cost = {
     role: string;
     model: string;

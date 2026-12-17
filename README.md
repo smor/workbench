@@ -236,8 +236,12 @@ regexps of paths, the first that matches a file counts it, a file none matches i
 `tooling`). nurbs-ts would set `{ "cost": { "kinds": { "kernel": ["^src/", "^packages/"], "docs": ["^docs/", "\\.md$"] } } }`.
 
 `wb cost [--month 2026-12]` prints the month's report in Markdown from main's history: the totals, then the cost per
-issue (`Task:`), per kind, per model and per merged PR. Limit: only the jobs workbench runs carry the trailer. Work done in
-an interactive or a cloud session is not counted, so the report is a floor of the bill, and says so.
+issue (`Task:`), per kind, per model and per merged PR. Its limits make it a floor of the bill, and it says so: only jobs
+workbench runs and that reach main are summed. Work done in an interactive or a cloud session leaves no trailer; a research
+job, a failed job or a job whose PR is closed unmerged writes its use in its issue comment, which the report does not
+read; a session killed at its time limit returns no use at all; and a commit merged by rebase shows as "(not merged by a
+PR)", since only a merge commit or a squash's `(#n)` names its PR. Once a job's use is carried (its PR opened, its
+findings posted), its file is set aside, so a later job of the same issue starts at 0.
 
 ## Night jobs
 
