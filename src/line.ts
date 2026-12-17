@@ -429,22 +429,23 @@ export async function next(cfg: LineCfg, o: { log?: (s: string) => void; facts?:
 
 // ---- the summary
 
-const mins = (j: Job) => {
-  const a = j.history.find((h) => h.stage === 'building')?.at, b = j.history.at(-1)?.at;
-  return a && b ? ((Date.parse(b) - Date.parse(a)) / 60000).toFixed(0) : '';
+/** minutes since the job started building: until now while it is in a lane, until its last step once it has left */
+const mins = (j: Job, now: Date) => {
+  const a = j.history.find((h) => h.stage === 'building')?.at, b = ACTIVE.includes(j.stage) ? now.toISOString() : j.history.at(-1)?.at;
+  return a && b ? Math.max(0, (Date.parse(b) - Date.parse(a)) / 60000).toFixed(0) : '';
 };
 
-export function describe(cfg: Pick<Config, 'root' | 'lanes'>, l: Line): string {
+export function describe(cfg: Pick<Config, 'root' | 'lanes'>, l: Line, now: Date = new Date()): string {
   const by = (s: Stage) => l.jobs.filter((j) => j.stage === s);
   const q = by('queued'), parked = by('parked'), landed = by('landed');
   const active = l.jobs.filter((j) => ACTIVE.includes(j.stage));
   const out = [`line: ${landed.length} landed · ${active.length} in lanes · ${q.length} queued · ${parked.length} waiting for you${l.paused ? ' · PAUSED' : ''}`];
   for (let n = 1; n <= l.lanes; n++) {
     const j = active.find((x) => x.lane === n);
-    out.push(`  lane ${n}: ${j ? `${j.key} ${j.stage}${j.built ? ', built' : ''} (${mins(j)} min)${j.note ? ` — ${j.note}` : ''}` : 'free'}${existsSync(lanePath(cfg, n)) ? '' : ' (not created)'}`);
+    out.push(`  lane ${n}: ${j ? `${j.key} ${j.stage}${j.built ? ', built' : ''} (${mins(j, now)} min)${j.note ? ` — ${j.note}` : ''}` : 'free'}${existsSync(lanePath(cfg, n)) ? '' : ' (not created)'}`);
   }
   for (const j of parked) out.push(`  ? ${j.key}: ${j.question}${j.lane !== undefined ? ` (lane ${j.lane} kept)` : ''}`);
   if (q.length) out.push(`  next: ${q.slice(0, 12).map((j) => j.key).join(' ')}${q.length > 12 ? ` … +${q.length - 12}` : ''}`);
-  for (const j of landed.slice(-5)) out.push(`  ✓ ${j.key} ${j.commit ?? ''} (${mins(j)} min)`);
+  for (const j of landed.slice(-5)) out.push(`  ✓ ${j.key} ${j.commit ?? ''} (${mins(j, now)} min)`);
   return out.join('\n');
 }

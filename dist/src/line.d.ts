@@ -143,5 +143,5 @@ export declare function next(cfg: LineCfg, o?: {
     steps: NextStep[];
     landed: Job[];
 }>;
-export declare function describe(cfg: Pick<Config, 'root' | 'lanes'>, l: Line): string;
+export declare function describe(cfg: Pick<Config, 'root' | 'lanes'>, l: Line, now?: Date): string;
 export {};
