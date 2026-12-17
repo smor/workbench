@@ -402,6 +402,8 @@ describe('wb dispatch: an issue whose work already has an open PR (#36)', () => 
     assert.equal(prFor(556, [pr(2, 'issue/556-retry')])?.number, 2);
     assert.equal(prFor(556, [pr(3, 'parked/issue-556')])?.number, 3);
     assert.equal(prFor(556, [pr(4, 'main', 'Closes #556')])?.number, 4);
+    assert.equal(prFor(556, [pr(7, 'main', 'Resolves: smor/a#556')], 'smor/a')?.number, 7);
+    assert.equal(prFor(556, [pr(8, 'main', 'Fixes smor/other#556')], 'smor/a'), undefined);
     assert.equal(prFor(556, [pr(5, 'issue/5560-x', 'Fixes #5560 and see #556'), pr(6, 'parked/issue-5560', null as unknown as string)]), undefined);
   });
 
@@ -435,6 +437,22 @@ describe('wb dispatch: an issue whose work already has an open PR (#36)', () => 
     assert.match(describeLine(cfg, loadLine(cfg)), /^ {2}↗ issue-556: PR https:\/\/github\.com\/smor\/a\/pull\/573 waits for the owner's merge$/m);
     const again = await go();
     assert.deepEqual([again.code, again.writes], [0, []]);
+  });
+
+  it('the job the Mac runs, with a PR opened by hand: not resumed into a second PR; parked on it, the lock removed, no agent', async () => {
+    const { repo: mk } = await import('./helpers.ts');
+    const r = mk();
+    const cfg = loadConfig(r.root);
+    saveLine(cfg, { lanes: 1, paused: false, jobs: [{ key: 'issue-556', kind: 'issue', stage: 'building', lane: 1, history: [] }] });
+    const gh = fakeGh({ ...dispatchAnswers('smor/a', [{ number: 556, labels: [...OK, 'taken:local'] }], [556], [{ number: 573, headRefName: 'fix/by-hand', body: 'Fixes #556' }]), ...dispatchAnswers('smor/b', []),
+      'repos/smor/a/issues/556/labels/taken%3Alocal': [], 'repos/smor/a/issues/556/comments': { id: 1 } });
+    const lines: string[] = [];
+    const code = await dispatchAndDrive({ tower: TOWER, governor: { ...GOV, dir: tmp('wb-gov-') }, dispatch: { machine: 'le Mac', repos: { 'smor/a': { dir: r.root, wb: 'wb' } } } },
+      { host: githubDispatch(gh.run), log: (s) => lines.push(s), slotsFree: true, take: true, shell: () => { throw new Error('no shell'); }, agent: () => { throw new Error('no agent runs'); } });
+    assert.equal(code, 0, lines.join('\n'));
+    assert.deepEqual(gh.writes.map((w) => `${w.args[2]} ${w.args[3]}`), ['DELETE repos/smor/a/issues/556/labels/taken%3Alocal', 'POST repos/smor/a/issues/556/comments']);
+    assert.deepEqual([loadLine(cfg).jobs[0]!.stage, loadLine(cfg).jobs[0]!.question], ['parked', "PR https://github.com/smor/a/pull/573 waits for the owner's merge"]);
+    assert.ok(!lines.some((l) => /resuming|remove the label/.test(l)), lines.join('\n'));
   });
 
   it('wb line ls: questions first with ?, then the jobs parked on their PR with ↗', () => {

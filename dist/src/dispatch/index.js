@@ -68,15 +68,27 @@ async function takeAndDrive(cfg, o, log) {
     const r = takeNext(cfg, o);
     if (!cfg.dispatch || !cfg.tower)
         return r.code;
-    // an issue whose work reached a PR outside dispatch: its parked job waits for that PR, not for an answer (#36)
+    // an issue whose work reached a PR outside dispatch: its job waits for that PR, not for an answer, and the job the
+    // Mac runs is not resumed into a second PR (#36)
+    let busy = r.busy;
     if (!o.dry && r.q)
-        for (const w of r.q.waits)
-            if (w.candidate.pr)
-                await settled(w.candidate, cfg.dispatch, o.host ?? githubDispatch(), log);
-    const c = r.taken ?? (r.busy ? resumable(r.busy, cfg.dispatch) : undefined);
+        for (const w of r.q.waits) {
+            if (!w.candidate.pr)
+                continue;
+            try {
+                if (await settled(w.candidate, cfg.dispatch, o.host ?? githubDispatch(), log) && busy === ref(w.candidate))
+                    busy = undefined;
+            }
+            catch (e) {
+                log(`  ${ref(w.candidate)}: parking its job on ${w.candidate.pr.url}: ${e instanceof Error ? e.message : String(e)}`);
+                if (busy === ref(w.candidate))
+                    return 1;
+            }
+        }
+    const c = r.taken ?? (busy ? resumable(busy, cfg.dispatch) : undefined);
     if (!c) {
-        if (r.busy && cfg.dispatch.repos[r.busy.replace(/#\d+$/, '')])
-            log(`  ${r.busy} carries taken:local but its job is not queued or active in its line: remove the label to free the Mac`);
+        if (busy && cfg.dispatch.repos[busy.replace(/#\d+$/, '')])
+            log(`  ${busy} carries taken:local but its job is not queued or active in its line: remove the label to free the Mac`);
         return r.code;
     }
     if (!r.taken)
@@ -108,8 +120,8 @@ export function resumable(busy, dispatch) {
     return { repo, number, title: job.title ?? `issue ${number}`, labels: job.kind === 'research' ? ['research'] : [], created: '', labelledBy: {} };
 }
 /**
- * A job parked here (a failure, a pause) whose issue has an open PR opened outside dispatch, by hand (#36): the job is
- * parked on that PR, as when dispatch opens its own (its question names the PR, so `wb line ls` shows the PR and
+ * A job of this line (parked by a failure or a pause, or still queued or running) whose issue has an open PR opened
+ * outside dispatch, by hand (#36): the job is parked on that PR, as when dispatch opens its own (its question names the PR, so `wb line ls` shows the PR and
  * drive.ts never runs it again), `needs-author` and `taken:local` are removed, and one comment names the PR.
  * Once only: a job already parked on a PR is left as it is.
  */
@@ -126,10 +138,10 @@ export async function settled(c, dispatch, host, log) {
         return false;
     }
     const job = (l) => [...l.jobs].reverse().find((x) => x.key === key);
-    const j = job(L.loadLine(cfg));
-    if (j?.stage !== 'parked' || j.question?.startsWith('PR '))
+    const open = (x) => !!x && !['landed', 'skipped'].includes(x.stage) && !(x.stage === 'parked' && x.question?.startsWith('PR '));
+    if (!open(job(L.loadLine(cfg))))
         return false;
-    await L.withLineLock(cfg, () => { const m = L.loadLine(cfg); const x = job(m); if (x?.stage === 'parked') {
+    await L.withLineLock(cfg, () => { const m = L.loadLine(cfg); const x = job(m); if (open(x)) {
         x.question = question;
         L.setStage(x, 'parked', question);
     } L.saveLine(cfg, m); });

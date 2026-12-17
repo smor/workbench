@@ -51,12 +51,13 @@ type Gql = { data?: { repository?: {
 export type OpenPr = { number: number; url: string; headRefName: string; body?: string | null };
 
 /**
- * The open PR that carries an issue's work (#36): one whose body closes it (`Fixes #n`, `Closes #n`, `Resolves #n`,
+ * The open PR that carries an issue's work (#36): one whose body closes it (`Fixes #n`, `Closes: #n`, `Resolves owner/repo#n`,
  * any case), or whose head branch is the one dispatch pushes (`issue/<n>-…`) or the one a parked job keeps
  * (`parked/issue-<n>`). A PR opened by hand for a job dispatch parked is found the same way as dispatch's own.
  */
-export function prFor(n: number, prs: OpenPr[]): { number: number; url: string } | undefined {
-  const closes = new RegExp(`\\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?)\\s+#${n}\\b`, 'i');
+export function prFor(n: number, prs: OpenPr[], repo = ''): { number: number; url: string } | undefined {
+  const own = repo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const closes = new RegExp(`\\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?):?\\s+(?:${own ? `${own}|` : ''})?#${n}\\b`, 'i');
   const p = prs.find((x) => x.headRefName.startsWith(`issue/${n}-`) || x.headRefName === `parked/issue-${n}` || closes.test(x.body ?? ''));
   return p ? { number: p.number, url: p.url } : undefined;
 }
@@ -81,7 +82,7 @@ export function parseCandidates(repo: string, answer: unknown): { candidates: Ca
   return {
     candidates: r.go.nodes.map((i) => {
       const field = (n: string) => i.issueFieldValues?.nodes.find((v) => v.field?.name === n)?.name;
-      const priority = field('Priority'), effort = field('Effort'), pr = prFor(i.number, prs);
+      const priority = field('Priority'), effort = field('Effort'), pr = prFor(i.number, prs, repo);
       return { repo, number: i.number, title: i.title, created: i.createdAt, labels: i.labels.nodes.map((l) => l.name), labelledBy: labelledBy(i.timelineItems.nodes), ...(priority ? { priority } : {}), ...(effort ? { effort } : {}), ...(pr ? { pr } : {}) };
     }).filter((c) => c.labels.includes('ready-for-agent')),
     running: r.taken.nodes.map((n) => n.number),

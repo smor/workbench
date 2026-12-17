@@ -26,11 +26,11 @@ export type OpenPr = {
     body?: string | null;
 };
 /**
- * The open PR that carries an issue's work (#36): one whose body closes it (`Fixes #n`, `Closes #n`, `Resolves #n`,
+ * The open PR that carries an issue's work (#36): one whose body closes it (`Fixes #n`, `Closes: #n`, `Resolves owner/repo#n`,
  * any case), or whose head branch is the one dispatch pushes (`issue/<n>-…`) or the one a parked job keeps
  * (`parked/issue-<n>`). A PR opened by hand for a job dispatch parked is found the same way as dispatch's own.
  */
-export declare function prFor(n: number, prs: OpenPr[]): {
+export declare function prFor(n: number, prs: OpenPr[], repo?: string): {
     number: number;
     url: string;
 } | undefined;
