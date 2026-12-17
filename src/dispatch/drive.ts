@@ -13,7 +13,8 @@
  * - review / second look: a new session reads the diff against the issue and ends with one JSON line
  *   `{"verdict": "pass" | "blocking", "note": "…"}`. After blocking findings and a green fix, a new reviewer always
  *   looks again (the line itself would commit on green gates alone).
- * - commit: `wb commit` in the lane (the tested commit, rebased on main), then the lane's commit is pushed to
+ * - commit: `wb commit` in the lane (the tested commit, rebased on main; when the rebase moved it, `--retest` runs on
+ *   the rebased tree, and a red re-test goes back to the builder), then the lane's commit is pushed to
  *   `issue/<n>-<slug>` and a PR `Fixes #n` is opened and assigned to the owner. Never a landing, never a merge: the
  *   owner merges. The job is parked with the PR's link as its question, so the line's own `line next` leaves it;
  *   one comment with the link, and `go` and `taken:local` are removed (the Mac is free, the issue is not taken again).
@@ -29,9 +30,9 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { commitJob } from '../commit.ts';
+import { commitJob, retestJob } from '../commit.ts';
 import { loadConfig, type Config } from '../config.ts';
-import { fill } from '../git.ts';
+import { fill, gitIn } from '../git.ts';
 import { lanePath } from '../lanes.ts';
 import * as L from '../line.ts';
 import type { DispatchHost } from './host.ts';
@@ -255,6 +256,23 @@ async function steps(c: Candidate, where: { dir: string; wb: string }, d: DriveD
         if (++rounds > MAX_ROUNDS) return fail(`the commit's gates refused it: ${(r.error ?? '').slice(0, 300)}`);
         await L.withLineLock(cfg, () => { const m = L.loadLine(cfg); const x = jobIn(m); if (x) L.review(x, 'blocking', { note: `the commit's gates refused it: ${(r.error ?? '').slice(0, 1000)}` }); L.saveLine(cfg, m); });
         continue;
+      }
+      // the commit was tested, then rebased on main: re-test the rebased tree here, under dispatch's eyes, so its
+      // Tested-Tree matches and the repo's pre-push hook has no gate to run again inside the push (#32)
+      if (r.rebase === 'rebased') {
+        const t = retestJob({ cfg, dir, key });
+        note(`re-test after the rebase: ${t.ok ? `green (${t.sha})` : `red: ${(t.error ?? '').split('\n').slice(-3).join(' | ')}`}`);
+        if (!t.ok) {
+          // red gates on the rebased tree: retestJob leaves the commit unchanged and says so; anything else is a failure
+          const red = t.rebase !== undefined && t.rebase !== 'conflict' && (t.error ?? '').includes('the commit is unchanged');
+          if (!red) return fail(`re-testing after the rebase: ${t.error ?? 'no reason given'}`);
+          // main moved under the change and the gate is red on the result: the builder takes the rebased change back,
+          // uncommitted, as after a refused commit (back to main, so the next commit is one commit again, whatever the
+          // builder committed itself); the fix round that follows counts as the round
+          gitIn(dir)('reset', '-q', cfg.main);
+          await L.withLineLock(cfg, () => { const m = L.loadLine(cfg); const x = jobIn(m); if (x) L.review(x, 'blocking', { note: `rebased on the latest ${cfg.main}, the change fails its gates: ${(t.error ?? '').slice(0, 1000)}` }); L.saveLine(cfg, m); });
+          continue;
+        }
       }
       const branch = prBranch(c);
       const push = shell(dir, `git push origin ${sq(`HEAD:refs/heads/${branch}`)}`, { timeoutMs: PUSH_MS });

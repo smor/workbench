@@ -173,7 +173,7 @@ describe('wb dispatch --take, with the real wb line', () => {
 
 describe('wb dispatch: driving a taken job to its PR', () => {
   // a real repo with a bare origin, a real line and lanes; fake agents; gh faked by the shell
-  async function world(o: { reviews?: string[]; builderOk?: boolean; research?: boolean; check?: string; before?: (root: string) => void; throws?: boolean; pauseAfterBuild?: boolean; push?: Shell } = {}) {
+  async function world(o: { reviews?: string[]; builderOk?: boolean; research?: boolean; check?: string; before?: (root: string) => void; throws?: boolean; pauseAfterBuild?: boolean; push?: Shell; mainMoves?: string } = {}) {
     const { repo: mk } = await import('./helpers.ts');
     const r = mk({ gate: { typecheck: 'true', affected: o.check ?? 'test -f docs/b.md' }, lanes: { max: 1 } });
     const origin = tmp('wb-origin-');
@@ -192,6 +192,8 @@ describe('wb dispatch: driving a taken job to its PR', () => {
       calls.push(role);
       if (role === 'build' && o.pauseAfterBuild && calls.length === 1) labels.splice(labels.indexOf('go'), 1);
       if (role === 'build' && o.builderOk !== false) writeFileSync(join(dir, 'docs/b.md'), 'b\n');
+      // main moves on while the job is built: another change lands (once)
+      if (role === 'build' && o.mainMoves && calls.length === 1) { r.put(o.mainMoves, 'main moved\n'); r.git('add', '-A'); r.git('commit', '-q', '-m', 'main moves'); }
       if (role === 'research') { mkdirSync(join(dir, '.cache/workbench/jobs/issue-5'), { recursive: true }); writeFileSync(join(dir, '.cache/workbench/jobs/issue-5/findings.md'), 'Les sources disent x.'); }
       return role === 'review' ? { ok: true, text: `I read it.\n${reviews.shift() ?? '{"verdict": "pass"}'}`, session: 's-rev' } : { ok: true, text: 'done', session: `s-${role}` };
     };
@@ -256,6 +258,41 @@ describe('wb dispatch: driving a taken job to its PR', () => {
   it('zsh() says when it killed a command at its limit', () => {
     const d = tmp('wb-sh-');
     assert.deepEqual([zsh(d, 'sleep 5', { timeoutMs: 300 }).timedOut, zsh(d, 'exit 3').timedOut, zsh(d, 'exit 3').status], [true, undefined, 3]);
+  });
+
+  it('main moved during the build: the rebased commit is re-tested, its Tested-Tree is its own tree, and the push runs no gate (#32)', async () => {
+    const w = await world({ mainMoves: 'docs/c.md' });
+    assert.deepEqual(w.result, { state: 'pr', url: 'https://github.com/smor/a/pull/77' });
+    const at = (f: string) => spawnSync('git', ['--git-dir', w.origin, 'log', '-1', `--format=${f}`, 'issue/5-add-the-b-page'], { encoding: 'utf8' }).stdout.trim();
+    assert.equal(at('%s'), 'issue-5 Add the b page (Fixes #5)');
+    assert.equal(spawnSync('git', ['--git-dir', w.origin, 'log', '-1', '--format=%s', 'issue/5-add-the-b-page~1'], { encoding: 'utf8' }).stdout.trim(), 'main moves');
+    assert.equal(at('%B').match(/^Tested-Tree: ([0-9a-f]{40})$/m)?.[1], at('%T'));
+    assert.equal((at('%B').match(/^Tested-Tree:/gm) ?? []).length, 1);
+    const journal = readFileSync(join(w.r.root, '.cache/workbench/jobs/issue-5/dispatch.log'), 'utf8');
+    assert.match(journal, /re-test after the rebase: green/);
+  });
+
+  it('nothing moved on main: no re-test', async () => {
+    const w = await world();
+    assert.equal(w.result.state, 'pr');
+    assert.doesNotMatch(readFileSync(join(w.r.root, '.cache/workbench/jobs/issue-5/dispatch.log'), 'utf8'), /re-test after the rebase/);
+  });
+
+  it('main moved and the rebased change is red: back to the builder, uncommitted on main, one round, never a push', async () => {
+    const w = await world({ mainMoves: 'docs/d.md', check: 'test -f docs/b.md && ! test -f docs/d.md' });
+    // build (round 1), review, commit and re-test red, then two fix rounds (2, 3) still red: 3 rounds, the re-test took none
+    assert.deepEqual(w.calls, ['build', 'review', 'fix', 'fix']);
+    assert.match((w.result as { error: string }).error, /^still not green after 3 builder rounds/);
+    const journal = readFileSync(join(w.r.root, '.cache/workbench/jobs/issue-5/dispatch.log'), 'utf8');
+    const red = journal.indexOf('re-test after the rebase: red'), next = journal.indexOf('builder round 2');
+    assert.ok(red > 0 && next > red, journal);
+    assert.equal(spawnSync('git', ['--git-dir', w.origin, 'rev-parse', '--verify', '-q', 'issue/5-add-the-b-page'], { encoding: 'utf8' }).status, 1);
+    // the lane holds the change uncommitted, on top of main as it moved
+    const lanes = spawnSync('git', ['-C', w.r.root, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' }).stdout.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9)).filter((d) => d !== w.r.root);
+    assert.equal(lanes.length, 1);
+    const main = w.r.git('rev-parse', 'main');
+    assert.equal(spawnSync('git', ['-C', lanes[0]!, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim(), main);
+    assert.match(spawnSync('git', ['-C', lanes[0]!, 'status', '--porcelain'], { encoding: 'utf8' }).stdout, /docs\/b\.md/);
   });
 
   it('never green after 3 rounds: one comment, needs-author, the lock removed, the job parked', async () => {
