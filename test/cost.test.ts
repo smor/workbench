@@ -83,11 +83,13 @@ describe('wb cost: the month\'s report', () => {
     commit('src/x.ts', job(3, ['builder opus in=10 out=10 cache-read=0 cache-write=0 usd=1.250 min=30.0 kind=code']).replace('(Fixes #3)', '(Fixes #3) (#8)'), '2026-12-20T10:00:00Z');
     // a person's commit: no trailer, not counted
     commit('notes.md', 'Notes (#9)\n', '2026-12-21T10:00:00Z');
+    // a trailer that does not parse: not a job
+    commit('odd.md', 'Odd (#10)\n\nAgent-Cost: builder opus in=lots\n', '2026-12-22T10:00:00Z');
     const commits = costCommits(r.root, '2026-12');
-    assert.deepEqual(commits.map((c) => [c.task, c.pr, c.costs.length]), [['smor/a#3', 8, 1], ['smor/a#2', 7, 2]]);
+    assert.deepEqual(commits.map((c) => [c.task, c.pr, c.costs.length]), [[undefined, 10, 0], ['smor/a#3', 8, 1], ['smor/a#2', 7, 2]]);
     const md = costReport(commits, '2026-12');
     assert.match(md, /^# Agent cost, 2026-12\n\n2 job commits · \$4\.00 · 0\.50 M tokens · 0\.9 h of agent time\n/);
-    assert.match(md, /a floor of the bill/);
+    assert.match(md, /This is a floor of the bill\. .*research jobs, failed jobs, unmerged PRs and sessions killed at their time limit are not counted\. A commit merged by rebase shows as "\(not merged by a PR\)"\./);
     assert.match(md, /## Per issue\n\n\| issue \| cost \| tokens \| agent time \| jobs \|\n\|---\|---:\|---:\|---:\|---:\|\n\| smor\/a#2 \| \$2\.75 \| 0\.50 M \| 24 min \| 1 \|\n\| smor\/a#3 \| \$1\.25 \| 0\.00 M \| 30 min \| 1 \|\n/);
     assert.match(md, /## Per kind\n\n.*\n.*\n\| docs \| \$2\.75 .*\| 1 \|\n\| code \| \$1\.25 .*\| 1 \|\n/);
     assert.match(md, /## Per model\n\n.*\n.*\n\| opus \| \$3\.75 .*\| 2 \|\n\| sonnet \| \$0\.25 .*\| 1 \|\n/);
