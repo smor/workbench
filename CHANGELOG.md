@@ -2,6 +2,21 @@
 
 A repository gets these changes when it bumps its pin (`"@smor/workbench": "github:smor/workbench#<tag>"`).
 
+## v0.2.1 (2026-12-17)
+
+No config key was removed or renamed: a `workbench.json` accepted by v0.2.0 is accepted by v0.2.1.
+
+### Fixes
+- `wb line ls`: a job in a lane counts its minutes to now, not to its last step, so it no longer shows "0 min".
+- `wb dispatch`: an issue that already has an open PR (`Fixes #n`, or the job's own branch), even one opened by hand,
+  is never taken again; the job parked on it waits for that PR's merge, `needs-author` and `taken:local` are removed,
+  and `wb line ls` shows it with ↗ instead of as a question (#36). The candidates query now also reads open PRs.
+- `wb nightly`: `latest.md` names every step the suite failed (from its `wb-summary` or `FAILED:` line) before the
+  red tests, says so when no test failed, and `history.jsonl` records `failedSteps` (#11).
+
+### CI
+- The re-test-after-rebase test compares real paths, so it passes on macOS.
+
 ## v0.2.0 (2026-12-17)
 
 No config key was removed or renamed: a `workbench.json` accepted by v0.1.0 is accepted by v0.2.0.

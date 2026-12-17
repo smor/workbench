@@ -31,7 +31,7 @@ Design: [smor/workbench: design](https://claude.ai/artifact/LsnYwuNGAVcA9ReNjSgt
 Pin a release tag, as any dependency:
 
 ```json
-"devDependencies": { "@smor/workbench": "github:smor/workbench#v0.2.0" }
+"devDependencies": { "@smor/workbench": "github:smor/workbench#v0.2.1" }
 ```
 
 The compiled JavaScript is committed in `dist/` (CI checks it matches `src/`), so installing runs no build and needs
