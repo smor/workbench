@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../src/config.ts';
@@ -288,7 +288,7 @@ describe('wb dispatch: driving a taken job to its PR', () => {
     assert.ok(red > 0 && next > red, journal);
     assert.equal(spawnSync('git', ['--git-dir', w.origin, 'rev-parse', '--verify', '-q', 'issue/5-add-the-b-page'], { encoding: 'utf8' }).status, 1);
     // the lane holds the change uncommitted, on top of main as it moved
-    const lanes = spawnSync('git', ['-C', w.r.root, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' }).stdout.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9)).filter((d) => d !== w.r.root);
+    const lanes = spawnSync('git', ['-C', w.r.root, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' }).stdout.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9)).filter((d) => realpathSync(d) !== realpathSync(w.r.root));
     assert.equal(lanes.length, 1);
     const main = w.r.git('rev-parse', 'main');
     assert.equal(spawnSync('git', ['-C', lanes[0]!, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim(), main);
