@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { loadConfig } from '../src/config.ts';
-import { addJobs, commitBody, loadLine, nextStep, saveLine, setStage, take, waitWhy, withLineLock, worktreeTree, type Job, type Line } from '../src/line.ts';
+import { addJobs, commitBody, describe as describeLine, loadLine, nextStep, saveLine, setStage, take, waitWhy, withLineLock, worktreeTree, type Job, type Line } from '../src/line.ts';
 import { BIN, repo, tmp } from './helpers.ts';
 
 const a = loadConfig(tmp()).agents;
@@ -147,5 +147,20 @@ describe('wb line: one job from queued to landed', () => {
     assert.equal(readFileSync(join(root, '.cache/workbench/landed/7.png'), 'utf8'), 'png');
     assert.equal(readFileSync(join(root, '.cache/workbench/onlanded.txt'), 'utf8'), '7\n');
     assert.match(wb(root, 'line'), /^line: 1 landed · 0 in lanes · 0 queued · 0 waiting for you\n {2}lane 1: free/);
+  });
+});
+
+describe('wb line ls: how long a job has been at it', () => {
+  // smor/nurbs-ts#557, 2026-12-17: a builder at work for 46 minutes was shown as "building (0 min)", the time measured
+  // to the job's last step, which was its start
+  it('counts to now while the job is in a lane, and to its last step once it has landed', () => {
+    const r = repo({ lanes: { max: 1 } });
+    const cfg = loadConfig(r.root);
+    const at = (m: number) => new Date(Date.parse('2026-12-17T14:29:00Z') + m * 60_000).toISOString();
+    const building: Job = { key: 'issue-557', kind: 'issue', stage: 'building', lane: 1, history: [{ stage: 'queued', at: at(-2) }, { stage: 'building', at: at(0) }] };
+    const landed: Job = { key: 'issue-500', kind: 'issue', stage: 'landed', commit: 'abc1234', history: [{ stage: 'building', at: at(-100) }, { stage: 'landed', at: at(-70) }] };
+    const out = describeLine(cfg, { lanes: 1, paused: false, jobs: [landed, building] }, new Date(at(46)));
+    assert.match(out, /^ {2}lane 1: issue-557 building \(46 min\)/m);
+    assert.match(out, /^ {2}✓ issue-500 abc1234 \(30 min\)$/m);
   });
 });
