@@ -6,6 +6,7 @@
  * the repo (clean globs). Commands are run with `sh -c` in the repo root; `{key}` and `{onto}` are filled in by the
  * caller.
  */
+import { KINDS } from './cost.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -135,6 +136,9 @@ export type Config = {
   };
   /** waiting files (sentinels.ts), relative to the repo */
   sentinels: string[];
+  /** what agent jobs cost (cost.ts, #41): the kinds of work, each with the regexps of the paths that belong to it (the
+   * first kind that matches a changed file counts it; a file no kind matches is `code`) */
+  cost: { kinds: Record<string, string[]> };
   /** `wb tower`: the project that follows these repos' issues (tower/); undefined when the repo has no tower section */
   tower?: Tower;
   /** where `wb dispatch` finds each tower repo on this machine, and how to run that repo's own wb */
@@ -170,6 +174,7 @@ type Raw = Partial<Pick<Config, 'name' | 'main' | 'clean' | 'night' | 'gate'>> &
   lanes?: Partial<Config['lanes']>;
   commit?: Partial<Config['commit']>;
   land?: Partial<Config['land']>;
+  cost?: Partial<Config['cost']>;
 };
 
 /** an environment variable by its workbench name, then its 507 name (read during the move from 507) */
@@ -206,7 +211,7 @@ export function findConfig(cwd: string): string | undefined {
   }
 }
 
-const TOP = new Set(['$schema', '$comment', 'name', 'main', 'governor', 'clean', 'night', 'notify', 'lanes', 'gate', 'commit', 'land', 'line', 'agents', 'sentinels', 'tower', 'dispatch']);
+const TOP = new Set(['$schema', '$comment', 'name', 'main', 'governor', 'clean', 'night', 'notify', 'lanes', 'gate', 'commit', 'land', 'line', 'agents', 'sentinels', 'tower', 'dispatch', 'cost']);
 type Kind = 'string' | 'number' | 'strings' | 'keeps' | 'models' | 'object';
 /** the objects of workbench.json whose keys are known: each key's kind */
 const OBJECTS: Record<string, Record<string, Kind>> = {
@@ -219,6 +224,7 @@ const OBJECTS: Record<string, Record<string, Kind>> = {
   line: { queue: 'string', check: 'string', private: 'strings', keep: 'keeps', onTake: 'string', onLanded: 'string', prompt: 'string' },
   agents: { builder: 'models', reviewer: 'object', secondLook: 'object' },
   nightly: { reports: 'string', worktree: 'string' },
+  cost: { kinds: 'object' },
 };
 const isKind = (v: unknown, k: Kind): boolean => {
   switch (k) {
@@ -279,6 +285,10 @@ export function problems(raw: unknown): string[] {
       if (x?.log !== undefined && typeof x.log !== 'string') out.push(`night[${i}].log: a path`);
       for (const k of Object.keys(x ?? {})) if (!['job', 'at', 'run', 'log'].includes(k)) out.push(`night[${i}]: unknown key "${k}"`);
     });
+  }
+  for (const [k, v] of Object.entries(((r.cost as { kinds?: unknown } | undefined)?.kinds as Record<string, unknown> | undefined) ?? {})) {
+    if (!isKind(v, 'strings')) { out.push(`cost.kinds.${k}: a list of regexps`); continue; }
+    for (const re of v as string[]) { try { new RegExp(re); } catch { out.push(`cost.kinds.${k}: "${re}" is not a regexp`); } }
   }
   if (r.tower !== undefined) out.push(...towerProblems(r.tower));
   if (r.dispatch !== undefined) out.push(...dispatchProblems(r.dispatch, Array.isArray((r.tower as { repos?: unknown } | undefined)?.repos) ? (r.tower as { repos: unknown[] }).repos : []));
@@ -407,6 +417,7 @@ export function loadConfig(cwd = process.cwd()): Config {
     },
     nightly: { reports: raw.nightly?.reports ?? '.cache/workbench/nightly', worktree: raw.nightly?.worktree ?? '.claude/nightly' },
     sentinels: typeof raw.sentinels === 'string' ? [raw.sentinels] : raw.sentinels ?? [],
+    cost: { kinds: raw.cost?.kinds ?? KINDS },
     ...(raw.dispatch ? { dispatch: { ...raw.dispatch, repos: Object.fromEntries(Object.entries(raw.dispatch.repos).map(([k, v]) => [k, { ...v, dir: expand(v.dir, root) }])) } } : {}),
     ...(raw.tower ? { tower: { ...raw.tower, nights: (raw.tower.nights ?? []).map((n) => ({ ...n, history: expand(n.history, root) })) } } : {}),
   };

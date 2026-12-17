@@ -1,3 +1,4 @@
+import { type Usage } from '../cost.ts';
 import { type Config } from '../config.ts';
 import type { DispatchHost } from './host.ts';
 import { type Candidate } from './queue.ts';
@@ -13,6 +14,7 @@ export type AgentRun = (o: {
     text: string;
     session?: string;
     error?: string;
+    use?: Usage[];
 };
 export declare const MAX_ROUNDS = 3;
 export declare const AGENT_MS: number;

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../src/config.ts';
 import { describe as describeLine, loadLine, saveLine } from '../src/line.ts';
 import { tmp } from './helpers.ts';
+import { readCost } from '../src/cost.ts';
 import { describe, it } from 'node:test';
 import type { Tower } from '../src/config.ts';
 import { CHECK_MS, checkCommand, dispatch, dispatchAndDrive, prFor, failure, drive, githubDispatch, labelledBy, lineAdd, prBranch, queue, resumable, sq, steered, PUSH_MS, take, takenComment, verdictOf, zsh, type AgentRun, type Candidate, type Shell } from '../src/dispatch/index.ts';
@@ -193,9 +194,11 @@ describe('wb dispatch: driving a taken job to its PR', () => {
       if (role === 'build' && o.pauseAfterBuild && calls.length === 1) labels.splice(labels.indexOf('go'), 1);
       if (role === 'build' && o.builderOk !== false) writeFileSync(join(dir, 'docs/b.md'), 'b\n');
       // main moves on while the job is built: another change lands (once)
-      if (role === 'build' && o.mainMoves && calls.length === 1) { r.put(o.mainMoves, 'main moved\n'); r.git('add', '-A'); r.git('commit', '-q', '-m', 'main moves'); }
+      if (role === 'build' && o.mainMoves && calls.length === 1) { for (const f of o.mainMoves.split(',')) r.put(f, 'main moved\n'); r.git('add', '-A'); r.git('commit', '-q', '-m', 'main moves'); }
       if (role === 'research') { mkdirSync(join(dir, '.cache/workbench/jobs/issue-5'), { recursive: true }); writeFileSync(join(dir, '.cache/workbench/jobs/issue-5/findings.md'), 'Les sources disent x.'); }
-      return role === 'review' ? { ok: true, text: `I read it.\n${reviews.shift() ?? '{"verdict": "pass"}'}`, session: 's-rev' } : { ok: true, text: 'done', session: `s-${role}` };
+      // what each session used: an opus builder, a sonnet reviewer (#41)
+      const use = role === 'review' ? [{ model: 'sonnet', in: 10, out: 20, cacheRead: 300, cacheWrite: 0, usd: 0.1, ms: 30_000 }] : [{ model: 'opus', in: 100, out: 200, cacheRead: 1000, cacheWrite: 50, usd: 0.5, ms: 60_000 }];
+      return role === 'review' ? { ok: true, text: `I read it.\n${reviews.shift() ?? '{"verdict": "pass"}'}`, session: 's-rev', use } : { ok: true, text: 'done', session: `s-${role}`, use };
     };
     const gh: string[] = [];
     const limits: Record<string, number | undefined> = {};
@@ -205,12 +208,12 @@ describe('wb dispatch: driving a taken job to its PR', () => {
       if (command.startsWith('git push') && o.push) return o.push(dir, command, so);
       return zsh(dir, command, so);
     };
-    const writes: string[] = [];
-    const host = { labels: () => [...labels], read: () => ({ candidates: [], running: [] }), addLabel: (_r: string, n: number, l: string) => writes.push(`+${l} #${n}`), removeLabel: (_r: string, n: number, l: string) => writes.push(`-${l} #${n}`), comment: (_r: string, n: number, b: string) => writes.push(`comment #${n}: ${b.split('\n')[0]}`) };
+    const writes: string[] = [], bodies: string[] = [];
+    const host = { labels: () => [...labels], read: () => ({ candidates: [], running: [] }), addLabel: (_r: string, n: number, l: string) => writes.push(`+${l} #${n}`), removeLabel: (_r: string, n: number, l: string) => writes.push(`-${l} #${n}`), comment: (_r: string, n: number, b: string) => { bodies.push(b); writes.push(`comment #${n}: ${b.split('\n')[0]}`); } };
     o.before?.(r.root);
     const run = () => drive(c, { dir: r.root, wb }, { host, agent, shell, owner: 'smor' });
     const result = await run();
-    return { r, origin, result, calls, gh, writes, run, wb, labels, limits, line: () => loadLine(loadConfig(r.root)) };
+    return { r, origin, result, calls, gh, writes, bodies, run, wb, labels, limits, line: () => loadLine(loadConfig(r.root)) };
   }
 
   it('build, a green check, a blocking review, a fix, a pass: the tested commit pushed and a PR Fixes #5, never a landing', async () => {
@@ -219,7 +222,13 @@ describe('wb dispatch: driving a taken job to its PR', () => {
     assert.deepEqual(w.calls, ['build', 'review', 'fix', 'review']);
     const pushed = spawnSync('git', ['--git-dir', w.origin, 'log', '--format=%s', '-1', 'issue/5-add-the-b-page'], { encoding: 'utf8' }).stdout.trim();
     assert.equal(pushed, "issue-5 Add the b page (Fixes #5)");
-    assert.match(spawnSync('git', ['--git-dir', w.origin, 'log', '--format=%B', '-1', 'issue/5-add-the-b-page'], { encoding: 'utf8' }).stdout, /Tested-Tree: [0-9a-f]{40}/);
+    const body = spawnSync('git', ['--git-dir', w.origin, 'log', '--format=%B', '-1', 'issue/5-add-the-b-page'], { encoding: 'utf8' }).stdout;
+    assert.match(body, /Tested-Tree: [0-9a-f]{40}/);
+    // what its agents used, read back by git as trailers: two builder rounds, two reviews; the job changed docs/ (#41)
+    const trailers = spawnSync('git', ['interpret-trailers', '--parse'], { input: body, encoding: 'utf8' }).stdout.split('\n').filter((l) => l.startsWith('Agent-Cost: '));
+    assert.deepEqual(trailers, ['Agent-Cost: builder opus in=200 out=400 cache-read=2000 cache-write=100 usd=1.000 min=2.0 kind=docs', 'Agent-Cost: reviewer sonnet in=20 out=40 cache-read=600 cache-write=0 usd=0.200 min=1.0 kind=docs']);
+    // carried by its commit: the job's file is set aside, so a later job of #5 starts at 0
+    assert.deepEqual(readCost(w.r.root, 'issue-5'), []);
     assert.equal(w.gh.length, 1);
     assert.match(w.gh[0]!, /^gh pr create --repo 'smor\/a' --base 'main' --head 'issue\/5-add-the-b-page' --title 'Add the b page' --body 'Fixes #5\n\n## Changes\ndone\n\n## Tests\n- `true \&\& test -f docs\/b.md` green on the tree [0-9a-f]{40}/);
     assert.match(w.gh[0]!, / --assignee 'smor'$/);
@@ -272,6 +281,13 @@ describe('wb dispatch: driving a taken job to its PR', () => {
     assert.match(journal, /re-test after the rebase: green/);
   });
 
+  it('the kind of work is read from what the job changed since its merge base, not from what main did meanwhile (#41)', async () => {
+    const w = await world({ mainMoves: 'src/m1.ts,src/m2.ts' });
+    assert.deepEqual(w.result, { state: 'pr', url: 'https://github.com/smor/a/pull/77' });
+    const body = spawnSync('git', ['--git-dir', w.origin, 'log', '--format=%B', '-1', 'issue/5-add-the-b-page'], { encoding: 'utf8' }).stdout;
+    assert.deepEqual([...body.matchAll(/kind=(\S+)$/gm)].map((m) => m[1]), ['docs', 'docs']);
+  });
+
   it('nothing moved on main: no re-test', async () => {
     const w = await world();
     assert.equal(w.result.state, 'pr');
@@ -301,6 +317,9 @@ describe('wb dispatch: driving a taken job to its PR', () => {
     assert.deepEqual(w.calls, ['build', 'build', 'build']);
     assert.deepEqual(w.writes.map((x) => x.split(': ')[0]), ['comment #5', '+needs-author #5', '-taken:local #5']);
     assert.match(w.writes[0]!, /^comment #5: Échec de `wb dispatch` : still not green after 3 builder rounds/);
+    // the failure's comment says what its three rounds used; the file stays for a resumed job (#41)
+    assert.match(w.bodies[0]!, /\n```\nAgent-Cost: builder opus in=300 out=600 cache-read=3000 cache-write=150 usd=1\.500 min=3\.0 kind=unfinished\n```$/);
+    assert.equal(readCost(w.r.root, 'issue-5').length, 3);
     assert.equal(w.line().jobs[0]!.stage, 'parked');
   });
 
@@ -308,6 +327,9 @@ describe('wb dispatch: driving a taken job to its PR', () => {
     const w = await world({ research: true });
     assert.deepEqual([w.result, w.calls, w.gh], [{ state: 'research' }, ['research'], []]);
     assert.deepEqual(w.writes, ['comment #5: Résultats de la recherche (`wb dispatch`, job `issue-5`) :', '+needs-author #5', '-go #5', '-taken:local #5']);
+    // no commit carries its use: the findings comment does, and the job's file is then set aside (#41)
+    assert.match(w.bodies[0]!, /Les sources disent x\.\n\nCe que ses agents ont utilisé jusqu'ici :\n\n```\nAgent-Cost: research opus in=100 out=200 cache-read=1000 cache-write=50 usd=0\.500 min=1\.0 kind=research\n```$/);
+    assert.deepEqual(readCost(w.r.root, 'issue-5'), []);
   });
 
   it('a paused line: waiting, the lock kept and nothing written; once resumed, the next run finds the job and drives it', async () => {

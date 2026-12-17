@@ -87,6 +87,11 @@ Label the issue `needs-author` and park the job.
     land, and re-tests when they differ;
   - `Workbench-Job:`, `Task: smor/<repo>#<n>`, `Agent-Run:` and `Model:` (the AI model) on a job
     run by workbench;
+  - `Agent-Cost: <role> <model> in=<n> out=<n> cache-read=<n> cache-write=<n> usd=<x> min=<x>
+    kind=<kind>` on the commit of a job run by workbench (a job that ends without a commit, such as
+    research or a failure, puts the same lines in its issue comment): one line per role (builder,
+    reviewer, research) and model, the tokens and the cost its agents used and their time, and the
+    job's kind of work (smor/workbench#41). `wb cost` sums the commits' lines by month;
   - a repository's own trailers carry its prefix (507: `Speedrun-*`, which workbench still accepts).
 - `git log --grep=Claude-Session` (or `--grep=Agent-Run`) answers "what did the agents do";
   reverting a run's commits undoes it.

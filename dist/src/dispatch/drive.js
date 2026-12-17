@@ -31,6 +31,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { commitJob, retestJob } from "../commit.js";
+import { closeCost, costNote, costTrailers, kindOf as workKind, readCost, recordCost, usageOf } from "../cost.js";
 import { loadConfig } from "../config.js";
 import { fill, gitIn } from "../git.js";
 import { lanePath } from "../lanes.js";
@@ -59,7 +60,8 @@ export const claude = ({ dir, prompt, model, timeoutMs }) => {
         return { ok: false, text: r.stdout, error: `claude exited ${r.status}: ${(r.stderr || r.stdout).trim().split('\n').at(-1) || 'no output'}` };
     }
     const ok = r.status === 0 && !out.is_error;
-    return { ok, text: out.result ?? '', ...(out.session_id ? { session: out.session_id } : {}), ...(ok ? {} : { error: `claude: ${(out.result ?? '').slice(0, 300) || `exit ${r.status}`}` }) };
+    // what the session used, failed or not (a failed session is paid too): its job's cost (#41)
+    return { ok, text: out.result ?? '', use: usageOf(out, model), ...(out.session_id ? { session: out.session_id } : {}), ...(ok ? {} : { error: `claude: ${(out.result ?? '').slice(0, 300) || `exit ${r.status}`}` }) };
 };
 /** the owner's labels a job keeps running under */
 export function steered(labels) {
@@ -147,7 +149,7 @@ async function steps(c, where, d, failed) {
             note(`parking the job: ${e instanceof Error ? e.message : String(e)}`);
         }
         const steps = [
-            () => d.host.comment(c.repo, c.number, `Échec de \`wb dispatch\` : ${error}\n\nLe job \`${key}\` est en pause dans la ligne de ${c.repo} ; son journal : \`${logFile}\`.`),
+            () => d.host.comment(c.repo, c.number, `Échec de \`wb dispatch\` : ${error}\n\nLe job \`${key}\` est en pause dans la ligne de ${c.repo} ; son journal : \`${logFile}\`.${costNote(readCost(cfg.root, key), 'unfinished')}`),
             () => d.host.addLabel(c.repo, c.number, 'needs-author'),
             () => d.host.removeLabel(c.repo, c.number, 'taken:local'),
         ];
@@ -237,6 +239,7 @@ async function steps(c, where, d, failed) {
         if (kindOf(c) === 'research') {
             const findings = resolve(dir, '.cache/workbench/jobs', key, 'findings.md');
             const a = agent({ dir, prompt: P.research, model: L.builderModel(cfg.agents, 'research'), timeoutMs: AGENT_MS });
+            recordCost(cfg.root, key, 'research', a.use ?? []);
             note(`research agent${a.session ? ` (session ${a.session})` : ''}: ${a.ok ? 'done' : a.error}`);
             if (!a.ok)
                 return fail(`the research agent: ${a.error}`);
@@ -244,7 +247,8 @@ async function steps(c, where, d, failed) {
                 return fail('the research agent wrote no findings.md');
             const text = readFileSync(findings, 'utf8').trim();
             try {
-                d.host.comment(c.repo, c.number, `Résultats de la recherche (\`wb dispatch\`, job \`${key}\`) :\n\n${text.slice(0, 60_000)}`);
+                d.host.comment(c.repo, c.number, `Résultats de la recherche (\`wb dispatch\`, job \`${key}\`) :\n\n${text.slice(0, 60_000)}${costNote(readCost(cfg.root, key), 'research')}`);
+                closeCost(cfg.root, key);
                 d.host.addLabel(c.repo, c.number, 'needs-author');
                 d.host.removeLabel(c.repo, c.number, 'go');
                 d.host.removeLabel(c.repo, c.number, 'taken:local');
@@ -268,6 +272,7 @@ async function steps(c, where, d, failed) {
             // after blocking findings the check may still be green (wait: not built yet): the builder fixes them
             const prompt = s.action === 'fix' || (j.stage === 'fixing' && j.review?.verdict === 'blocking') ? P.fix(j.review?.note ?? s.why) : P.build;
             const a = agent({ dir, prompt, model: L.builderModel(cfg.agents, j.kind), timeoutMs: AGENT_MS });
+            recordCost(cfg.root, key, 'builder', a.use ?? []);
             note(`builder round ${rounds}${a.session ? ` (session ${a.session})` : ''}: ${a.ok ? 'done' : a.error}`);
             if (!a.ok)
                 return fail(`the builder: ${a.error}`);
@@ -292,6 +297,7 @@ async function steps(c, where, d, failed) {
         }
         if (s.action === 'review' || s.action === 'second-look') {
             const a = agent({ dir, prompt: s.action === 'second-look' && j.review?.note ? `${P.review}\n\nA first review found these blocking problems; check first that each one is fixed:\n${j.review.note}` : P.review, model: s.agent.model, timeoutMs: AGENT_MS });
+            recordCost(cfg.root, key, 'reviewer', a.use ?? []);
             const v = a.ok ? verdictOf(a.text) : undefined;
             note(`reviewer${a.session ? ` (session ${a.session})` : ''}: ${v ? v.verdict : a.ok ? 'no verdict line' : a.error}`);
             if (!a.ok)
@@ -304,7 +310,11 @@ async function steps(c, where, d, failed) {
         }
         if (s.action === 'commit' || s.action === 'land') {
             j = jobIn(L.loadLine(cfg));
-            const r = commitJob({ cfg, dir, key, title: `${c.title} (Fixes #${c.number})`, body: L.commitBody(j), trailers: [`Workbench-Job: ${key}`, `Task: ${c.repo}#${c.number}`] });
+            // what its agents used so far, with its kind of work from the files it changes (#41)
+            const g = gitIn(dir), base = g('merge-base', cfg.main, 'HEAD').stdout.trim() || cfg.main;
+            const files = [...g('diff', '--name-only', base).stdout.split('\n'), ...g('ls-files', '--others', '--exclude-standard').stdout.split('\n')].filter(Boolean);
+            const cost = costTrailers(readCost(cfg.root, key), workKind(files, cfg.cost.kinds));
+            const r = commitJob({ cfg, dir, key, title: `${c.title} (Fixes #${c.number})`, body: L.commitBody(j), trailers: [`Workbench-Job: ${key}`, `Task: ${c.repo}#${c.number}`, ...cost] });
             if (!r.ok) {
                 if (++rounds > MAX_ROUNDS)
                     return fail(`the commit's gates refused it: ${(r.error ?? '').slice(0, 300)}`);
@@ -345,6 +355,7 @@ async function steps(c, where, d, failed) {
             if (pr.status !== 0 || !url)
                 return fail(`opening the PR: ${failure(pr, { lines: 3 })}`);
             note(`PR ${url}`);
+            closeCost(cfg.root, key);
             // the Mac is free again, and `go` is spent: the issue is not taken twice; the PR waits for the owner
             for (const [what, w] of [['the comment', () => d.host.comment(c.repo, c.number, `\`wb dispatch\` a ouvert ${url} (job \`${key}\`, construit et relu par des agents). À toi de la relire et de la fusionner.`)], ['removing go', () => d.host.removeLabel(c.repo, c.number, 'go')], ['removing taken:local', () => d.host.removeLabel(c.repo, c.number, 'taken:local')]]) {
                 try {

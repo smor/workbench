@@ -29,6 +29,7 @@ import { landOnce } from './land.ts';
 import { createLane, laneBranch, lanePath, mainOf, prepareLane, removeLane } from './lanes.ts';
 import * as L from './line.ts';
 import { nightly } from './nightly.ts';
+import { costCommits, costReport } from './cost.ts';
 import { check, loadWaiting, markDone, report } from './sentinels.ts';
 import { resolve } from 'node:path';
 import { describeStatus, status } from './status.ts';
@@ -50,7 +51,8 @@ const USAGE = `usage: wb <load|run|clean|schedule|config> …
   wb sentinels [--offline] [--pull] [--hook] | wb sentinels done <id>
   wb status [--offline] [--hook] [--strict]
   wb tower [--dry]
-  wb dispatch [--dry|--take]`;
+  wb dispatch [--dry|--take]
+  wb cost [--month YYYY-MM] [--ref main]      what the agent jobs of one month cost (their Agent-Cost trailers)`;
 
 const LINE_USAGE = `usage:
   wb line [ls]
@@ -187,6 +189,13 @@ ${r.message ?? r.error ?? ''}`); return r.ok ? 0 : 1; }
       const { flags } = parse(args, ['ref', 'forks']);
       const o = { ...(typeof flags.ref === 'string' ? { ref: flags.ref } : {}), ...(typeof flags.forks === 'string' ? { forks: Number(flags.forks) } : {}), notify: !flags['no-notify'] };
       return withSlot(cfg, `nightly ${cfg.name}`, () => nightly(cfg, o));
+    }
+    case 'cost': {
+      const { flags } = parse(args, ['month', 'ref']);
+      const month = typeof flags.month === 'string' ? flags.month : new Date().toISOString().slice(0, 7);
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) { console.error('wb cost: --month is YYYY-MM'); return 2; }
+      console.log(costReport(costCommits(cfg.root, month, typeof flags.ref === 'string' ? flags.ref : cfg.main), month));
+      return 0;
     }
     case 'sentinels': {
       const { flags, pos } = parse(args);
