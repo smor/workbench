@@ -228,8 +228,10 @@ hour holds the next runs; with nothing to take, a run prints nothing.
 `wb nightly` runs `gate.suite` on main's tip in its own full worktree (`.claude/nightly`), under one governor slot, with
 `{forks}` (half the cores) and `{report}` (a path for a vitest, jest or mocha JSON report) filled in. Pass or fail is
 the suite's exit code; the report only names the red tests and the slowest files, so a suite with none still works
-(`latest.md` then holds the end of its log). With mocha: `mocha --reporter json --reporter-option output={report}`. The report goes to
-`.cache/workbench/nightly/` (`latest.md`, `history.jsonl`, the log). Each night appends one line to `history.jsonl`: `{at, ref, tip, green, minutes, files, red, tests, failures, redTests, report}` (`red` the red files, `redTests` the first 50 red tests); `wb tower` reads it. Red, or a run that failed before the suite, is
+(`latest.md` then holds the end of its log). A suite made of several steps names those it failed in its summary line,
+`wb-summary: <gate> (failed: a, b)`, or `<gate>: FAILED: a, b`: `latest.md` lists them under "Failed steps" before the
+red tests, and a red exit with no red test in the report says so and quotes the end of the log (#11). With mocha: `mocha --reporter json --reporter-option output={report}`. The report goes to
+`.cache/workbench/nightly/` (`latest.md`, `history.jsonl`, the log). Each night appends one line to `history.jsonl`: `{at, ref, tip, green, minutes, files, red, tests, failures, redTests, failedSteps, report}` (`red` the red files, `redTests` the first 50 red tests, `failedSteps` the steps the suite says it failed); `wb tower` reads it. Red, or a run that failed before the suite, is
 pushed to `notify.ntfy` (and a macOS notification on the Mac); green is silent. Add it to `night` to run it every
 night: `{ "job": "nightly", "at": "03:30" }`.
 
