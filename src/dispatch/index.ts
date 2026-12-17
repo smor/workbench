@@ -17,7 +17,7 @@ import { drive, type AgentRun } from './drive.ts';
 
 export * from './queue.ts';
 export * from './take.ts';
-export { drive, steered, prompts, verdictOf, checkCommand, prBranch, slug, claude, MAX_ROUNDS, type AgentRun, type DriveResult } from './drive.ts';
+export { drive, steered, prompts, verdictOf, checkCommand, prBranch, slug, claude, MAX_ROUNDS, CHECK_MS, PUSH_MS, type AgentRun, type DriveResult } from './drive.ts';
 export { githubDispatch, labelledBy, parseCandidates, CANDIDATES_QUERY } from './host.ts';
 
 export type DispatchOptions = { dry?: boolean; take?: boolean; host?: DispatchHost; log?: (s: string) => void; slotsFree?: boolean; shell?: Shell; now?: Date; timeZone?: string };

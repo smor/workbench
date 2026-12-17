@@ -16,7 +16,7 @@ import { take } from "./take.js";
 import { drive } from "./drive.js";
 export * from "./queue.js";
 export * from "./take.js";
-export { drive, steered, prompts, verdictOf, checkCommand, prBranch, slug, claude, MAX_ROUNDS } from "./drive.js";
+export { drive, steered, prompts, verdictOf, checkCommand, prBranch, slug, claude, MAX_ROUNDS, CHECK_MS, PUSH_MS } from "./drive.js";
 export { githubDispatch, labelledBy, parseCandidates, CANDIDATES_QUERY } from "./host.js";
 export function readQueue(cfg, host, slotsFree) {
     const t = cfg.tower;
