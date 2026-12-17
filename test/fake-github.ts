@@ -154,7 +154,7 @@ export function nightAnswers(repo: string, o: { label?: boolean; pinned?: number
 export type FakeCandidate = { number: number; title?: string; labels: string[]; priority?: string; effort?: string; created?: string; by?: Record<string, string>; removed?: string[] };
 
 /** the DispatchCandidates answer for a repo: its `go` issues, and the numbers of its open `taken:local` issues */
-export function dispatchAnswers(repo: string, issues: FakeCandidate[], taken: number[] = []): Record<string, unknown> {
+export function dispatchAnswers(repo: string, issues: FakeCandidate[], taken: number[] = [], pulls: { number: number; headRefName: string; body?: string }[] = []): Record<string, unknown> {
   return { [`DispatchCandidates:${repo}`]: { data: { repository: {
     go: { nodes: issues.map((i) => ({
       number: i.number, title: i.title ?? `Issue ${i.number}`, createdAt: i.created ?? '2026-12-10T09:00:00Z',
@@ -167,5 +167,6 @@ export function dispatchAnswers(repo: string, issues: FakeCandidate[], taken: nu
       ] },
     })) },
     taken: { nodes: taken.map((number) => ({ number })) },
+    pulls: { nodes: pulls.map((p) => ({ url: `https://github.com/${repo}/pull/${p.number}`, body: null, ...p })) },
   } } } };
 }

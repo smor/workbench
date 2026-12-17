@@ -4,11 +4,11 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../src/config.ts';
-import { loadLine, saveLine } from '../src/line.ts';
+import { describe as describeLine, loadLine, saveLine } from '../src/line.ts';
 import { tmp } from './helpers.ts';
 import { describe, it } from 'node:test';
 import type { Tower } from '../src/config.ts';
-import { CHECK_MS, checkCommand, dispatch, failure, drive, githubDispatch, labelledBy, lineAdd, prBranch, queue, resumable, sq, steered, PUSH_MS, take, takenComment, verdictOf, zsh, type AgentRun, type Candidate, type Shell } from '../src/dispatch/index.ts';
+import { CHECK_MS, checkCommand, dispatch, dispatchAndDrive, prFor, failure, drive, githubDispatch, labelledBy, lineAdd, prBranch, queue, resumable, sq, steered, PUSH_MS, take, takenComment, verdictOf, zsh, type AgentRun, type Candidate, type Shell } from '../src/dispatch/index.ts';
 import { dispatchAnswers, fakeGh, Raw, type FakeCandidate } from './fake-github.ts';
 
 const TOWER: Tower = { repos: ['smor/a', 'smor/b'], project: { owner: 'smor', number: 3 }, owner: 'smor', nights: [] };
@@ -391,5 +391,58 @@ describe('wb dispatch --take, a parked job taken again', () => {
     const c: Candidate = { repo: 'smor/a', number: 5, title: 't', labels: OK, created: '', labelledBy: {} };
     const t = take(c, { host, dispatch: { machine: 'le Mac', repos: { 'smor/a': { dir: r.root, wb: 'wb' } } }, shell: () => ({ status: 0, stdout: '', stderr: '' }), now: new Date(), timeZone: 'Europe/Paris' });
     assert.deepEqual([t, writes], [{ ok: true }, ['+taken:local', "Repris par `wb dispatch` sur le Mac : le job `issue-5` repart là où il s'était arrêté."]]);
+  });
+});
+
+describe('wb dispatch: an issue whose work already has an open PR (#36)', () => {
+  const pr = (number: number, headRefName: string, body?: string) => ({ number, url: `https://github.com/smor/a/pull/${number}`, headRefName, ...(body !== undefined ? { body } : {}) });
+
+  it('prFor: a body that closes the issue, the branch dispatch pushes, or the parked branch; never another number', () => {
+    assert.deepEqual(prFor(556, [pr(1, 'fix/other', 'Fixes #55'), pr(573, 'claude/x', 'Text.\n\nfixes #556, then more')]), { number: 573, url: 'https://github.com/smor/a/pull/573' });
+    assert.equal(prFor(556, [pr(2, 'issue/556-retry')])?.number, 2);
+    assert.equal(prFor(556, [pr(3, 'parked/issue-556')])?.number, 3);
+    assert.equal(prFor(556, [pr(4, 'main', 'Closes #556')])?.number, 4);
+    assert.equal(prFor(556, [pr(5, 'issue/5560-x', 'Fixes #5560 and see #556'), pr(6, 'parked/issue-5560', null as unknown as string)]), undefined);
+  });
+
+  it('an issue with an open PR and no job is not taken: the dry run names the PR and the next one is taken', () => {
+    const gh = fakeGh({ ...dispatchAnswers('smor/a', [{ number: 5, labels: OK, priority: 'P0' }, { number: 6, labels: OK, priority: 'P1' }], [], [{ number: 9, headRefName: 'fix/by-hand', body: 'Fixes #5' }]), ...dispatchAnswers('smor/b', []) });
+    const lines: string[] = [];
+    assert.equal(dispatch({ tower: TOWER, governor: GOV }, { host: githubDispatch(gh.run), log: (s) => lines.push(s), slotsFree: true, dry: true }), 0);
+    assert.deepEqual(lines.slice(1), ['  take smor/a#6 (P1, opened 2026-12-10): Issue 6', '  waits smor/a#5 (P0, opened 2026-12-10): PR https://github.com/smor/a/pull/9 is open for it (it waits for your merge)']);
+    assert.deepEqual(gh.writes, []);
+  });
+
+  it('a parked job whose PR was opened by hand: parked on that PR, needs-author removed, one comment, no agent; once only', async () => {
+    const { repo: mk } = await import('./helpers.ts');
+    const r = mk();
+    const cfg = loadConfig(r.root);
+    saveLine(cfg, { lanes: 1, paused: false, jobs: [{ key: 'issue-556', kind: 'issue', stage: 'parked', history: [], question: 'wb dispatch: pushing issue/556-x: stopped after 2 min' }] });
+    const answers = { ...dispatchAnswers('smor/a', [{ number: 556, labels: [...OK, 'needs-author'] }], [], [{ number: 573, headRefName: 'issue/556-x', body: 'Fixes #556' }]), ...dispatchAnswers('smor/b', []),
+      'repos/smor/a/issues/556/labels/needs-author': [], 'repos/smor/a/issues/556/comments': { id: 1 } };
+    const go = async () => {
+      const gh = fakeGh(answers);
+      const lines: string[] = [];
+      const code = await dispatchAndDrive({ tower: TOWER, governor: { ...GOV, dir: tmp('wb-gov-') }, dispatch: { machine: 'le Mac', repos: { 'smor/a': { dir: r.root, wb: 'wb' } } } },
+        { host: githubDispatch(gh.run), log: (s) => lines.push(s), slotsFree: true, take: true, shell: () => { throw new Error('no shell: nothing is taken'); }, agent: () => { throw new Error('no agent runs'); } });
+      return { code, lines, writes: gh.writes.map((w) => `${w.args[2]} ${w.args[3]}${w.args[5] ? ` ${w.args[5].split('\n')[0]}` : ''}`) };
+    };
+    const first = await go();
+    assert.equal(first.code, 0, first.lines.join('\n'));
+    assert.deepEqual(first.writes, ['DELETE repos/smor/a/issues/556/labels/needs-author', 'POST repos/smor/a/issues/556/comments body=`wb dispatch` a trouvé la PR https://github.com/smor/a/pull/573 pour cette issue : le job `issue-556` attend désormais son merge, plus de question en attente.']);
+    const job = loadLine(cfg).jobs[0]!;
+    assert.deepEqual([job.stage, job.question], ['parked', "PR https://github.com/smor/a/pull/573 waits for the owner's merge"]);
+    assert.match(describeLine(cfg, loadLine(cfg)), /^ {2}↗ issue-556: PR https:\/\/github\.com\/smor\/a\/pull\/573 waits for the owner's merge$/m);
+    const again = await go();
+    assert.deepEqual([again.code, again.writes], [0, []]);
+  });
+
+  it('wb line ls: questions first with ?, then the jobs parked on their PR with ↗', () => {
+    const cfg = loadConfig(tmp());
+    const out = describeLine(cfg, { lanes: 1, paused: false, jobs: [
+      { key: 'issue-1', kind: 'issue', stage: 'parked', history: [], question: "PR https://x/pull/1 waits for the owner's merge" },
+      { key: 'issue-2', kind: 'issue', stage: 'parked', history: [], question: 'which radius?' },
+    ] });
+    assert.deepEqual(out.split('\n').slice(2), ['  ? issue-2: which radius?', "  ↗ issue-1: PR https://x/pull/1 waits for the owner's merge"]);
   });
 });

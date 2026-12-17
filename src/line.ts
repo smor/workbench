@@ -444,7 +444,9 @@ export function describe(cfg: Pick<Config, 'root' | 'lanes'>, l: Line, now: Date
     const j = active.find((x) => x.lane === n);
     out.push(`  lane ${n}: ${j ? `${j.key} ${j.stage}${j.built ? ', built' : ''} (${mins(j, now)} min)${j.note ? ` — ${j.note}` : ''}` : 'free'}${existsSync(lanePath(cfg, n)) ? '' : ' (not created)'}`);
   }
-  for (const j of parked) out.push(`  ? ${j.key}: ${j.question}${j.lane !== undefined ? ` (lane ${j.lane} kept)` : ''}`);
+  // a job parked on its PR waits for a merge, not for an answer: shown with ↗, after the questions (#36)
+  const onPr = (j: Job) => !!j.question?.startsWith('PR ');
+  for (const j of [...parked.filter((x) => !onPr(x)), ...parked.filter(onPr)]) out.push(`  ${onPr(j) ? '↗' : '?'} ${j.key}: ${j.question}${j.lane !== undefined ? ` (lane ${j.lane} kept)` : ''}`);
   if (q.length) out.push(`  next: ${q.slice(0, 12).map((j) => j.key).join(' ')}${q.length > 12 ? ` … +${q.length - 12}` : ''}`);
   for (const j of landed.slice(-5)) out.push(`  ✓ ${j.key} ${j.commit ?? ''} (${mins(j, now)} min)`);
   return out.join('\n');

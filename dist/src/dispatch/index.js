@@ -17,7 +17,7 @@ import { drive } from "./drive.js";
 export * from "./queue.js";
 export * from "./take.js";
 export { drive, steered, prompts, verdictOf, checkCommand, prBranch, slug, claude, MAX_ROUNDS, CHECK_MS, PUSH_MS } from "./drive.js";
-export { githubDispatch, labelledBy, parseCandidates, CANDIDATES_QUERY } from "./host.js";
+export { githubDispatch, labelledBy, parseCandidates, prFor, CANDIDATES_QUERY } from "./host.js";
 export function readQueue(cfg, host, slotsFree) {
     const t = cfg.tower;
     const candidates = [];
@@ -68,6 +68,11 @@ async function takeAndDrive(cfg, o, log) {
     const r = takeNext(cfg, o);
     if (!cfg.dispatch || !cfg.tower)
         return r.code;
+    // an issue whose work reached a PR outside dispatch: its parked job waits for that PR, not for an answer (#36)
+    if (!o.dry && r.q)
+        for (const w of r.q.waits)
+            if (w.candidate.pr)
+                await settled(w.candidate, cfg.dispatch, o.host ?? githubDispatch(), log);
     const c = r.taken ?? (r.busy ? resumable(r.busy, cfg.dispatch) : undefined);
     if (!c) {
         if (r.busy && cfg.dispatch.repos[r.busy.replace(/#\d+$/, '')])
@@ -102,6 +107,47 @@ export function resumable(busy, dispatch) {
         return undefined;
     return { repo, number, title: job.title ?? `issue ${number}`, labels: job.kind === 'research' ? ['research'] : [], created: '', labelledBy: {} };
 }
+/**
+ * A job parked here (a failure, a pause) whose issue has an open PR opened outside dispatch, by hand (#36): the job is
+ * parked on that PR, as when dispatch opens its own (its question names the PR, so `wb line ls` shows the PR and
+ * drive.ts never runs it again), `needs-author` and `taken:local` are removed, and one comment names the PR.
+ * Once only: a job already parked on a PR is left as it is.
+ */
+export async function settled(c, dispatch, host, log) {
+    const where = dispatch.repos[c.repo];
+    if (!where || !c.pr)
+        return false;
+    const key = `issue-${c.number}`, question = `PR ${c.pr.url} waits for the owner's merge`;
+    let cfg;
+    try {
+        cfg = loadConfig(where.dir);
+    }
+    catch {
+        return false;
+    }
+    const job = (l) => [...l.jobs].reverse().find((x) => x.key === key);
+    const j = job(L.loadLine(cfg));
+    if (j?.stage !== 'parked' || j.question?.startsWith('PR '))
+        return false;
+    await L.withLineLock(cfg, () => { const m = L.loadLine(cfg); const x = job(m); if (x?.stage === 'parked') {
+        x.question = question;
+        L.setStage(x, 'parked', question);
+    } L.saveLine(cfg, m); });
+    log(`  ${ref(c)}: its job ${key} is parked on ${c.pr.url}, opened outside wb dispatch`);
+    const writes = [
+        ...['needs-author', 'taken:local'].filter((l) => c.labels.includes(l)).map((l) => [`removing ${l}`, () => host.removeLabel(c.repo, c.number, l)]),
+        ['the comment', () => host.comment(c.repo, c.number, `\`wb dispatch\` a trouvé la PR ${c.pr.url} pour cette issue : le job \`${key}\` attend désormais son merge, plus de question en attente.`)],
+    ];
+    for (const [what, w] of writes) {
+        try {
+            w();
+        }
+        catch (e) {
+            log(`  ${ref(c)}: ${what}: ${e instanceof Error ? e.message : String(e)}`);
+        }
+    }
+    return true;
+}
 function takeNext(cfg, o) {
     const log = o.log ?? console.log;
     if (!cfg.tower) {
@@ -118,7 +164,7 @@ function takeNext(cfg, o) {
         log(`wb dispatch: could not read GitHub, nothing taken: ${e.message}`);
         return { code: 2 };
     }
-    const busy = r.q.busy ? { busy: r.q.busy } : {};
+    const busy = { ...(r.q.busy ? { busy: r.q.busy } : {}), q: r.q };
     if (!r.n)
         return { code: 0, ...busy };
     log(`Dispatch: ${r.n} candidate${r.n === 1 ? '' : 's'} in ${cfg.tower.repos.length} repos${r.q.busy ? `, the Mac runs ${r.q.busy}` : ''}${o.dry ? ' (dry run: nothing taken)' : ''}`);
@@ -137,5 +183,5 @@ function takeNext(cfg, o) {
         return { code: 1 };
     }
     log(`  took ${ref(c)}: taken:local, the job issue-${c.number} in its line, one comment`);
-    return { code: 0, taken: c };
+    return { code: 0, taken: c, q: r.q };
 }
