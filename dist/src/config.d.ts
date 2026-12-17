@@ -133,6 +133,11 @@ export type Config = {
     };
     /** waiting files (sentinels.ts), relative to the repo */
     sentinels: string[];
+    /** what agent jobs cost (cost.ts, #41): the kinds of work, each with the regexps of the paths that belong to it (the
+     * first kind that matches a changed file counts it; a file no kind matches is `code`) */
+    cost: {
+        kinds: Record<string, string[]>;
+    };
     /** `wb tower`: the project that follows these repos' issues (tower/); undefined when the repo has no tower section */
     tower?: Tower;
     /** where `wb dispatch` finds each tower repo on this machine, and how to run that repo's own wb */

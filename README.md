@@ -77,6 +77,7 @@ wb sentinels [--offline] [--pull] [--hook] | wb sentinels done <id>
 wb status [--offline] [--hook] [--strict]   every repo on this machine: dirty, unpushed, behind, worktrees, pin drift
 wb tower [--dry]                            the control tower project follows the issues of workbench.json's tower.repos
 wb dispatch [--dry|--take]                  what the Mac takes next: issues labelled ready-for-agent + go by the owner
+wb cost [--month YYYY-MM] [--ref main]      what the agent jobs of one month cost, from their Agent-Cost trailers
 ```
 
 ## The line
@@ -222,6 +223,21 @@ jobs waiting for their PR's merge with `↗`. It runs every 10 minutes: `{ "job"
 `night` (`at` `*/N` is every N minutes: launchd `StartInterval`, systemd `OnCalendar=*:00/N`), installed with
 `wb schedule dispatch --install`. launchd never starts a second copy while one runs, so a job that builds for an
 hour holds the next runs; with nothing to take, a run prints nothing.
+
+## Cost
+
+Measure before cutting (#41). Each headless session `wb dispatch` runs reports its tokens, the cost the CLI computes and
+its time (`claude -p --output-format json`: `modelUsage`, `duration_ms`). The job keeps them in
+`.cache/workbench/jobs/<key>/cost.jsonl` of the main checkout, so a job driven over several runs keeps them all, and its
+commit carries them as trailers, one per role and model:
+`Agent-Cost: builder claude-opus-5-5 in=1200 out=5000 cache-read=40000 cache-write=9000 usd=1.700 min=1.5 kind=kernel`.
+The kind of work is the kind most of the job's changed files belong to, by `cost.kinds` in workbench.json (kind →
+regexps of paths, the first that matches a file counts it, a file none matches is `code`; the default: `docs`, `line`,
+`tooling`). nurbs-ts would set `{ "cost": { "kinds": { "kernel": ["^src/", "^packages/"], "docs": ["^docs/", "\\.md$"] } } }`.
+
+`wb cost [--month 2026-12]` prints the month's report in Markdown from main's history: the totals, then the cost per
+issue (`Task:`), per kind, per model and per merged PR. Limit: only the jobs workbench runs carry the trailer. Work done in
+an interactive or a cloud session is not counted, so the report is a floor of the bill, and says so.
 
 ## Night jobs
 

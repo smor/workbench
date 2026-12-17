@@ -6,6 +6,7 @@
  * the repo (clean globs). Commands are run with `sh -c` in the repo root; `{key}` and `{onto}` are filled in by the
  * caller.
  */
+import { KINDS } from "./cost.js";
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -43,7 +44,7 @@ export function findConfig(cwd) {
             return undefined;
     }
 }
-const TOP = new Set(['$schema', '$comment', 'name', 'main', 'governor', 'clean', 'night', 'notify', 'lanes', 'gate', 'commit', 'land', 'line', 'agents', 'sentinels', 'tower', 'dispatch']);
+const TOP = new Set(['$schema', '$comment', 'name', 'main', 'governor', 'clean', 'night', 'notify', 'lanes', 'gate', 'commit', 'land', 'line', 'agents', 'sentinels', 'tower', 'dispatch', 'cost']);
 /** the objects of workbench.json whose keys are known: each key's kind */
 const OBJECTS = {
     governor: { slots: 'number', dir: 'string', diskCleanGB: 'number', diskRefuseGB: 'number', memWaitPct: 'number', heavy: 'strings' },
@@ -55,6 +56,7 @@ const OBJECTS = {
     line: { queue: 'string', check: 'string', private: 'strings', keep: 'keeps', onTake: 'string', onLanded: 'string', prompt: 'string' },
     agents: { builder: 'models', reviewer: 'object', secondLook: 'object' },
     nightly: { reports: 'string', worktree: 'string' },
+    cost: { kinds: 'object' },
 };
 const isKind = (v, k) => {
     switch (k) {
@@ -151,6 +153,20 @@ export function problems(raw) {
                     if (!['job', 'at', 'run', 'log'].includes(k))
                         out.push(`night[${i}]: unknown key "${k}"`);
             });
+    }
+    for (const [k, v] of Object.entries(r.cost?.kinds ?? {})) {
+        if (!isKind(v, 'strings')) {
+            out.push(`cost.kinds.${k}: a list of regexps`);
+            continue;
+        }
+        for (const re of v) {
+            try {
+                new RegExp(re);
+            }
+            catch {
+                out.push(`cost.kinds.${k}: "${re}" is not a regexp`);
+            }
+        }
     }
     if (r.tower !== undefined)
         out.push(...towerProblems(r.tower));
@@ -316,6 +332,7 @@ export function loadConfig(cwd = process.cwd()) {
         },
         nightly: { reports: raw.nightly?.reports ?? '.cache/workbench/nightly', worktree: raw.nightly?.worktree ?? '.claude/nightly' },
         sentinels: typeof raw.sentinels === 'string' ? [raw.sentinels] : raw.sentinels ?? [],
+        cost: { kinds: raw.cost?.kinds ?? KINDS },
         ...(raw.dispatch ? { dispatch: { ...raw.dispatch, repos: Object.fromEntries(Object.entries(raw.dispatch.repos).map(([k, v]) => [k, { ...v, dir: expand(v.dir, root) }])) } } : {}),
         ...(raw.tower ? { tower: { ...raw.tower, nights: (raw.tower.nights ?? []).map((n) => ({ ...n, history: expand(n.history, root) })) } } : {}),
     };

@@ -31,6 +31,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { commitJob, retestJob } from "../commit.js";
+import { costTrailers, kindOf as workKind, readCost, recordCost, usageOf } from "../cost.js";
 import { loadConfig } from "../config.js";
 import { fill, gitIn } from "../git.js";
 import { lanePath } from "../lanes.js";
@@ -59,7 +60,8 @@ export const claude = ({ dir, prompt, model, timeoutMs }) => {
         return { ok: false, text: r.stdout, error: `claude exited ${r.status}: ${(r.stderr || r.stdout).trim().split('\n').at(-1) || 'no output'}` };
     }
     const ok = r.status === 0 && !out.is_error;
-    return { ok, text: out.result ?? '', ...(out.session_id ? { session: out.session_id } : {}), ...(ok ? {} : { error: `claude: ${(out.result ?? '').slice(0, 300) || `exit ${r.status}`}` }) };
+    // what the session used, failed or not (a failed session is paid too): its job's cost (#41)
+    return { ok, text: out.result ?? '', use: usageOf(out, model), ...(out.session_id ? { session: out.session_id } : {}), ...(ok ? {} : { error: `claude: ${(out.result ?? '').slice(0, 300) || `exit ${r.status}`}` }) };
 };
 /** the owner's labels a job keeps running under */
 export function steered(labels) {
@@ -237,6 +239,7 @@ async function steps(c, where, d, failed) {
         if (kindOf(c) === 'research') {
             const findings = resolve(dir, '.cache/workbench/jobs', key, 'findings.md');
             const a = agent({ dir, prompt: P.research, model: L.builderModel(cfg.agents, 'research'), timeoutMs: AGENT_MS });
+            recordCost(cfg.root, key, 'research', a.use ?? []);
             note(`research agent${a.session ? ` (session ${a.session})` : ''}: ${a.ok ? 'done' : a.error}`);
             if (!a.ok)
                 return fail(`the research agent: ${a.error}`);
@@ -268,6 +271,7 @@ async function steps(c, where, d, failed) {
             // after blocking findings the check may still be green (wait: not built yet): the builder fixes them
             const prompt = s.action === 'fix' || (j.stage === 'fixing' && j.review?.verdict === 'blocking') ? P.fix(j.review?.note ?? s.why) : P.build;
             const a = agent({ dir, prompt, model: L.builderModel(cfg.agents, j.kind), timeoutMs: AGENT_MS });
+            recordCost(cfg.root, key, 'builder', a.use ?? []);
             note(`builder round ${rounds}${a.session ? ` (session ${a.session})` : ''}: ${a.ok ? 'done' : a.error}`);
             if (!a.ok)
                 return fail(`the builder: ${a.error}`);
@@ -292,6 +296,7 @@ async function steps(c, where, d, failed) {
         }
         if (s.action === 'review' || s.action === 'second-look') {
             const a = agent({ dir, prompt: s.action === 'second-look' && j.review?.note ? `${P.review}\n\nA first review found these blocking problems; check first that each one is fixed:\n${j.review.note}` : P.review, model: s.agent.model, timeoutMs: AGENT_MS });
+            recordCost(cfg.root, key, 'reviewer', a.use ?? []);
             const v = a.ok ? verdictOf(a.text) : undefined;
             note(`reviewer${a.session ? ` (session ${a.session})` : ''}: ${v ? v.verdict : a.ok ? 'no verdict line' : a.error}`);
             if (!a.ok)
@@ -304,7 +309,10 @@ async function steps(c, where, d, failed) {
         }
         if (s.action === 'commit' || s.action === 'land') {
             j = jobIn(L.loadLine(cfg));
-            const r = commitJob({ cfg, dir, key, title: `${c.title} (Fixes #${c.number})`, body: L.commitBody(j), trailers: [`Workbench-Job: ${key}`, `Task: ${c.repo}#${c.number}`] });
+            // what its agents used so far, with its kind of work from the files it changes (#41)
+            const g = gitIn(dir), files = [...g('diff', '--name-only', cfg.main).stdout.split('\n'), ...g('ls-files', '--others', '--exclude-standard').stdout.split('\n')].filter(Boolean);
+            const cost = costTrailers(readCost(cfg.root, key), workKind(files, cfg.cost.kinds));
+            const r = commitJob({ cfg, dir, key, title: `${c.title} (Fixes #${c.number})`, body: L.commitBody(j), trailers: [`Workbench-Job: ${key}`, `Task: ${c.repo}#${c.number}`, ...cost] });
             if (!r.ok) {
                 if (++rounds > MAX_ROUNDS)
                     return fail(`the commit's gates refused it: ${(r.error ?? '').slice(0, 300)}`);

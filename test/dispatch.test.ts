@@ -195,7 +195,9 @@ describe('wb dispatch: driving a taken job to its PR', () => {
       // main moves on while the job is built: another change lands (once)
       if (role === 'build' && o.mainMoves && calls.length === 1) { r.put(o.mainMoves, 'main moved\n'); r.git('add', '-A'); r.git('commit', '-q', '-m', 'main moves'); }
       if (role === 'research') { mkdirSync(join(dir, '.cache/workbench/jobs/issue-5'), { recursive: true }); writeFileSync(join(dir, '.cache/workbench/jobs/issue-5/findings.md'), 'Les sources disent x.'); }
-      return role === 'review' ? { ok: true, text: `I read it.\n${reviews.shift() ?? '{"verdict": "pass"}'}`, session: 's-rev' } : { ok: true, text: 'done', session: `s-${role}` };
+      // what each session used: an opus builder, a sonnet reviewer (#41)
+      const use = role === 'review' ? [{ model: 'sonnet', in: 10, out: 20, cacheRead: 300, cacheWrite: 0, usd: 0.1, ms: 30_000 }] : [{ model: 'opus', in: 100, out: 200, cacheRead: 1000, cacheWrite: 50, usd: 0.5, ms: 60_000 }];
+      return role === 'review' ? { ok: true, text: `I read it.\n${reviews.shift() ?? '{"verdict": "pass"}'}`, session: 's-rev', use } : { ok: true, text: 'done', session: `s-${role}`, use };
     };
     const gh: string[] = [];
     const limits: Record<string, number | undefined> = {};
@@ -219,7 +221,11 @@ describe('wb dispatch: driving a taken job to its PR', () => {
     assert.deepEqual(w.calls, ['build', 'review', 'fix', 'review']);
     const pushed = spawnSync('git', ['--git-dir', w.origin, 'log', '--format=%s', '-1', 'issue/5-add-the-b-page'], { encoding: 'utf8' }).stdout.trim();
     assert.equal(pushed, "issue-5 Add the b page (Fixes #5)");
-    assert.match(spawnSync('git', ['--git-dir', w.origin, 'log', '--format=%B', '-1', 'issue/5-add-the-b-page'], { encoding: 'utf8' }).stdout, /Tested-Tree: [0-9a-f]{40}/);
+    const body = spawnSync('git', ['--git-dir', w.origin, 'log', '--format=%B', '-1', 'issue/5-add-the-b-page'], { encoding: 'utf8' }).stdout;
+    assert.match(body, /Tested-Tree: [0-9a-f]{40}/);
+    // what its agents used, read back by git as trailers: two builder rounds, two reviews; the job changed docs/ (#41)
+    const trailers = spawnSync('git', ['interpret-trailers', '--parse'], { input: body, encoding: 'utf8' }).stdout.split('\n').filter((l) => l.startsWith('Agent-Cost: '));
+    assert.deepEqual(trailers, ['Agent-Cost: builder opus in=200 out=400 cache-read=2000 cache-write=100 usd=1.000 min=2.0 kind=docs', 'Agent-Cost: reviewer sonnet in=20 out=40 cache-read=600 cache-write=0 usd=0.200 min=1.0 kind=docs']);
     assert.equal(w.gh.length, 1);
     assert.match(w.gh[0]!, /^gh pr create --repo 'smor\/a' --base 'main' --head 'issue\/5-add-the-b-page' --title 'Add the b page' --body 'Fixes #5\n\n## Changes\ndone\n\n## Tests\n- `true \&\& test -f docs\/b.md` green on the tree [0-9a-f]{40}/);
     assert.match(w.gh[0]!, / --assignee 'smor'$/);
