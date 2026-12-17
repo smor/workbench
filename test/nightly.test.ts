@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { nightly, suiteOf, summarise } from '../src/nightly.ts';
+import { failedSteps, nightly, suiteOf, summarise } from '../src/nightly.ts';
 import { notifier } from '../src/notify.ts';
 import { repo } from './helpers.ts';
 
@@ -51,6 +51,34 @@ describe('wb nightly', () => {
     assert.equal(await nightly(cfg(), { log: () => {}, send: async () => {} }), 1);
     const h = JSON.parse(readFileSync(join(root, '.cache/workbench/nightly/history.jsonl'), 'utf8').trim()) as Record<string, unknown>;
     assert.deepEqual([h.green, h.tests, h.failures, h.red], [false, 0, 1, ['test/c.test.ts']]);
+  });
+  // nurbs-ts's gate:full, night of 2026-12-14: one red test in the report, four failed steps in the log (#11)
+  const STEPS = `node -e 'require("fs").writeFileSync(process.argv[1],JSON.stringify({testResults:[{name:process.cwd()+"/test/b.test.ts",status:"failed",startTime:0,endTime:0,assertionResults:[{fullName:"b works",status:"failed"}]}]}));console.log("coverage: test/screens.cjs failed");console.log("gate:full: FAILED: typecheck, audit:tools, every test, coverage (not run: apps); report .cache/r.json");console.log("wb-summary: gate:full (failed: typecheck, audit:tools, every test, coverage)");process.exit(1)' {report}`;
+  it('a suite that fails a test and other steps: latest.md and the history name every failed step, then the red test', async () => {
+    const { root, cfg } = repo({ gate: { suite: STEPS }, name: 'x' });
+    const sent: string[] = [];
+    assert.equal(await nightly(cfg(), { log: () => {}, send: async (t, b) => { sent.push(`${t} | ${b}`); } }), 1);
+    const md = readFileSync(join(root, '.cache/workbench/nightly/latest.md'), 'utf8');
+    assert.match(md, /## Failed steps\n\n- typecheck\n- audit:tools\n- every test\n- coverage\n\n## Red\n\n- test\/b\.test\.ts > b works\n/);
+    assert.doesNotMatch(md, /No test failed/);
+    const h = JSON.parse(readFileSync(join(root, '.cache/workbench/nightly/history.jsonl'), 'utf8').trim()) as Record<string, unknown>;
+    assert.deepEqual([h.failedSteps, h.redTests], [['typecheck', 'audit:tools', 'every test', 'coverage'], ['test/b.test.ts > b works']]);
+    assert.match(sent[0]!, /\| failed: typecheck, audit:tools, every test, coverage; 1 red file\(s\)$/);
+  });
+  it('a suite that exits non-zero with a clean report: latest.md says no test failed, names the step and quotes the log', async () => {
+    const clean = `node -e 'require("fs").writeFileSync(process.argv[1],JSON.stringify({testResults:[{name:process.cwd()+"/test/a.test.ts",status:"passed",startTime:0,endTime:0,assertionResults:[{fullName:"a works",status:"passed"}]}]}));console.log("audit:tools: 2 tools missing");console.log("gate:full: FAILED: audit:tools; report r.json");process.exit(1)' {report}`;
+    const { root, cfg } = repo({ gate: { suite: clean } });
+    assert.equal(await nightly(cfg(), { log: () => {}, send: async () => {} }), 1);
+    const md = readFileSync(join(root, '.cache/workbench/nightly/latest.md'), 'utf8');
+    assert.match(md, /## Failed steps\n\n- audit:tools\n\nNo test failed in the report, but the suite exited 1\.\n\n## The end of the log\n\n```\naudit:tools: 2 tools missing\ngate:full: FAILED: audit:tools; report r\.json\n```/);
+    const h = JSON.parse(readFileSync(join(root, '.cache/workbench/nightly/history.jsonl'), 'utf8').trim()) as Record<string, unknown>;
+    assert.deepEqual([h.green, h.failedSteps, h.failures], [false, ['audit:tools'], null]);
+  });
+  it('failedSteps: the wb-summary line first, else the FAILED line, the last one of either; none: empty', () => {
+    assert.deepEqual(failedSteps('wb-summary: gate:full (failed: a, b)\n'), ['a', 'b']);
+    assert.deepEqual(failedSteps('gate:full: FAILED: x (not run: y); report r\nother\n'), ['x']);
+    assert.deepEqual(failedSteps('gate:full: FAILED: old\ngate:full: FAILED: new, newer\n'), ['new', 'newer']);
+    assert.deepEqual(failedSteps('wb-summary: gate:full (every check and test, apps, coverage)\n1 failing\n'), []);
   });
   it('a suite without a JSON report: the end of its log in latest.md', async () => {
     const { root, cfg } = repo({ gate: { suite: 'echo boom; exit 2' } });

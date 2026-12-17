@@ -46,6 +46,13 @@ export declare function summarise(j: SuiteJson, wt: string): {
     files: number;
     tests: number;
 };
+/**
+ * The steps a suite says it failed (#11): a suite made of several steps (nurbs-ts's gate:full: typecheck, audits, the
+ * tests, coverage) fails some that the JSON report of tests never sees. Read from its summary line
+ * `wb-summary: <gate> (failed: a, b)` (the shared form, gate.ts), else from `<gate>: FAILED: a, b[ (not run: …)][; …]`.
+ * Empty when the suite prints neither.
+ */
+export declare function failedSteps(output: string): string[];
 export type NightlyOptions = {
     ref?: string;
     forks?: number;

@@ -8,8 +8,8 @@
  *    with the main checkout, its outside links linked, then `lanes.setup`.
  * 2. `gate.suite` there, under one governor slot (a lane may still be working), `{forks}` filled with half the cores
  *    and `{report}` with a path for a JSON report (vitest's or jest's `--reporter=json --outputFile={report}`).
- * 3. The report in the main checkout (`nightly.reports`): the JSON, `latest.md` (the tip, the time, red files and
- *    tests, the 10 slowest files) and one line in `history.jsonl`.
+ * 3. The report in the main checkout (`nightly.reports`): the JSON, `latest.md` (the tip, the time, the suite's failed
+ *    steps, red files and tests, the 10 slowest files) and one line in `history.jsonl`.
  * 4. Red, or a run that failed before the suite: a notification (notify.ts). Green: silent.
  *
  * Ported from 507's nightly.ts.
@@ -98,6 +98,20 @@ export function summarise(j: SuiteJson, wt: string): { redFiles: string[]; redTe
   return { redFiles, redTests, slowest, files: j.testResults.length, tests };
 }
 
+/**
+ * The steps a suite says it failed (#11): a suite made of several steps (nurbs-ts's gate:full: typecheck, audits, the
+ * tests, coverage) fails some that the JSON report of tests never sees. Read from its summary line
+ * `wb-summary: <gate> (failed: a, b)` (the shared form, gate.ts), else from `<gate>: FAILED: a, b[ (not run: …)][; …]`.
+ * Empty when the suite prints neither.
+ */
+export function failedSteps(output: string): string[] {
+  const list = (x: string) => x.split(',').map((t) => t.trim()).filter(Boolean);
+  const summary = [...output.matchAll(/^wb-summary: \S+ \(failed: (.+)\)\s*$/gm)].at(-1)?.[1];
+  if (summary) return list(summary);
+  const own = [...output.matchAll(/^[\w:.-]+: FAILED: (.+?)(?: \(not run: [^)]*\))?(?:;.*)?\s*$/gm)].at(-1)?.[1];
+  return own ? list(own) : [];
+}
+
 export type NightlyOptions = { ref?: string; forks?: number; notify?: boolean; log?: (s: string) => void; send?: Send };
 
 /**
@@ -137,16 +151,19 @@ async function run(cfg: Cfg, o: NightlyOptions, ref: string, dir: string, log: (
   const status = r.status ?? 1, green = status === 0;
   let s: ReturnType<typeof summarise> | undefined;
   try { const j = existsSync(json) ? suiteOf(JSON.parse(readFileSync(json, 'utf8'))) : undefined; if (j) s = summarise(j, wt); } catch { /* not a vitest, jest or mocha report */ }
+  const steps = green ? [] : failedSteps(r.output);
+  const noRedTest = !green && (!s || s.redFiles.length === 0);
   const md = [
     `# Nightly ${green ? 'green' : 'RED'}: ${ref} ${tip}`, '',
     `${new Date().toISOString()} · ${minutes.toFixed(1)} min · ${s?.files ?? '?'} test files · ${forks} forks · log ${relative(cfg.root, join(dir, `${stamp}.log`))}`, '',
+    ...(steps.length ? ['## Failed steps', '', ...steps.map((x) => `- ${x}`), ''] : []),
     ...(s && s.redFiles.length ? ['## Red', '', ...s.redTests.map((t) => `- ${t}`), ...s.redFiles.filter((f) => !s.redTests.some((t) => t.startsWith(`${f} >`))).map((f) => `- ${f} (the file itself failed)`), ''] : []),
-    ...(!s && !green ? ['## The end of the log', '', '```', ...r.output.trim().split('\n').slice(-30), '```', ''] : []),
+    ...(noRedTest ? [...(s ? [`No test failed in the report, but the suite exited ${status}${steps.length ? '' : ' without naming a failed step'}.`, ''] : []), '## The end of the log', '', '```', ...r.output.trim().split('\n').slice(-30), '```', ''] : []),
     ...(s ? ['## Slowest files', '', ...s.slowest.map((x) => `- ${x.s} s ${x.file}`), ''] : []),
   ].join('\n');
   writeFileSync(join(dir, 'latest.md'), md);
-  appendFileSync(join(dir, 'history.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), ref, tip, green, minutes: Number(minutes.toFixed(1)), files: s?.files ?? null, red: s?.redFiles ?? null, tests: s?.tests ?? null, failures: !s ? null : s.redTests.length || (green ? 0 : s.redFiles.length || null), redTests: s ? s.redTests.slice(0, 50) : null, report: relative(cfg.root, join(dir, 'latest.md')) })}\n`);
+  appendFileSync(join(dir, 'history.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), ref, tip, green, minutes: Number(minutes.toFixed(1)), files: s?.files ?? null, red: s?.redFiles ?? null, tests: s?.tests ?? null, failures: !s ? null : s.redTests.length || (green ? 0 : s.redFiles.length || null), redTests: s ? s.redTests.slice(0, 50) : null, failedSteps: green ? [] : steps, report: relative(cfg.root, join(dir, 'latest.md')) })}\n`);
   log(`nightly: ${green ? 'green' : `RED${s ? ` (${s.redFiles.length} files)` : ''}`} in ${minutes.toFixed(1)} min · ${relative(cfg.root, join(dir, 'latest.md'))}`);
-  if (!green && o.notify !== false) await send(`${cfg.name} nightly RED on ${tip}`, s?.redFiles.length ? `${s.redFiles.length} file(s): ${s.redFiles.slice(0, 3).join(', ')}` : r.output.trim().split('\n').at(-1)?.slice(0, 200) ?? 'see the log');
+  if (!green && o.notify !== false) await send(`${cfg.name} nightly RED on ${tip}`, steps.length ? `failed: ${steps.join(', ')}${s?.redFiles.length ? `; ${s.redFiles.length} red file(s)` : ''}`.slice(0, 200) : s?.redFiles.length ? `${s.redFiles.length} file(s): ${s.redFiles.slice(0, 3).join(', ')}` : r.output.trim().split('\n').at(-1)?.slice(0, 200) ?? 'see the log');
   return status;
 }
