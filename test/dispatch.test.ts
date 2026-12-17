@@ -455,6 +455,21 @@ describe('wb dispatch: an issue whose work already has an open PR (#36)', () => 
     assert.ok(!lines.some((l) => /resuming|remove the label/.test(l)), lines.join('\n'));
   });
 
+  it('the job the Mac runs, with go removed (so not a candidate) and a PR by hand: the steering labels park it, no agent', async () => {
+    const { repo: mk } = await import('./helpers.ts');
+    const r = mk();
+    const cfg = loadConfig(r.root);
+    saveLine(cfg, { lanes: 1, paused: false, jobs: [{ key: 'issue-556', kind: 'issue', stage: 'building', lane: 1, history: [] }] });
+    const gh = fakeGh({ ...dispatchAnswers('smor/a', [], [556], [{ number: 573, headRefName: 'fix/by-hand', body: 'Fixes #556' }]), ...dispatchAnswers('smor/b', []),
+      'repos/smor/a/issues/556': ['ready-for-agent', 'taken:local'], 'repos/smor/a/issues/556/labels/taken%3Alocal': [], 'repos/smor/a/issues/556/comments': { id: 1 } });
+    const lines: string[] = [];
+    const code = await dispatchAndDrive({ tower: TOWER, governor: { ...GOV, dir: tmp('wb-gov-') }, dispatch: { machine: 'le Mac', repos: { 'smor/a': { dir: r.root, wb: 'wb' } } } },
+      { host: githubDispatch(gh.run), log: (s) => lines.push(s), slotsFree: true, take: true, shell: () => { throw new Error('no shell'); }, agent: () => { throw new Error('no agent runs'); } });
+    assert.equal(code, 0, lines.join('\n'));
+    assert.equal(loadLine(cfg).jobs[0]!.stage, 'parked');
+    assert.deepEqual(gh.writes.map((w) => `${w.args[2]} ${w.args[3]}`), ['POST repos/smor/a/issues/556/comments', 'DELETE repos/smor/a/issues/556/labels/taken%3Alocal']);
+  });
+
   it('wb line ls: questions first with ?, then the jobs parked on their PR with ↗', () => {
     const cfg = loadConfig(tmp());
     const out = describeLine(cfg, { lanes: 1, paused: false, jobs: [
