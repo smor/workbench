@@ -18,6 +18,12 @@ export declare const MAX_ROUNDS = 3;
 export declare const AGENT_MS: number;
 /** the repo's check, run by code after each builder round */
 export declare const CHECK_MS: number;
+/**
+ * The push's limit. The repo's pre-push hook may run its gate again (507 and nurbs-ts do, when the rebased tree no longer
+ * matches `Tested-Tree`), so the push gets the check's limit, not the shell's 2 minutes (nurbs-ts#556, 2026-12-17:
+ * a gate:fast of about 5 minutes was killed halfway, and the job parked as if it had failed).
+ */
+export declare const PUSH_MS: number;
 export declare const claude: AgentRun;
 export type DriveDeps = {
     host: DispatchHost;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../src/config.ts';
@@ -8,7 +8,7 @@ import { loadLine, saveLine } from '../src/line.ts';
 import { tmp } from './helpers.ts';
 import { describe, it } from 'node:test';
 import type { Tower } from '../src/config.ts';
-import { checkCommand, dispatch, drive, githubDispatch, labelledBy, lineAdd, prBranch, queue, resumable, sq, steered, take, takenComment, verdictOf, zsh, type AgentRun, type Candidate, type Shell } from '../src/dispatch/index.ts';
+import { CHECK_MS, checkCommand, dispatch, failure, drive, githubDispatch, labelledBy, lineAdd, prBranch, queue, resumable, sq, steered, PUSH_MS, take, takenComment, verdictOf, zsh, type AgentRun, type Candidate, type Shell } from '../src/dispatch/index.ts';
 import { dispatchAnswers, fakeGh, Raw, type FakeCandidate } from './fake-github.ts';
 
 const TOWER: Tower = { repos: ['smor/a', 'smor/b'], project: { owner: 'smor', number: 3 }, owner: 'smor', nights: [] };
@@ -173,7 +173,7 @@ describe('wb dispatch --take, with the real wb line', () => {
 
 describe('wb dispatch: driving a taken job to its PR', () => {
   // a real repo with a bare origin, a real line and lanes; fake agents; gh faked by the shell
-  async function world(o: { reviews?: string[]; builderOk?: boolean; research?: boolean; check?: string; before?: (root: string) => void; throws?: boolean; pauseAfterBuild?: boolean } = {}) {
+  async function world(o: { reviews?: string[]; builderOk?: boolean; research?: boolean; check?: string; before?: (root: string) => void; throws?: boolean; pauseAfterBuild?: boolean; push?: Shell } = {}) {
     const { repo: mk } = await import('./helpers.ts');
     const r = mk({ gate: { typecheck: 'true', affected: o.check ?? 'test -f docs/b.md' }, lanes: { max: 1 } });
     const origin = tmp('wb-origin-');
@@ -196,16 +196,19 @@ describe('wb dispatch: driving a taken job to its PR', () => {
       return role === 'review' ? { ok: true, text: `I read it.\n${reviews.shift() ?? '{"verdict": "pass"}'}`, session: 's-rev' } : { ok: true, text: 'done', session: `s-${role}` };
     };
     const gh: string[] = [];
-    const shell: Shell = (dir, command) => {
+    const limits: Record<string, number | undefined> = {};
+    const shell: Shell = (dir, command, so) => {
+      limits[command.split(' ').slice(0, 2).join(' ')] = so?.timeoutMs;
       if (command.startsWith('gh ')) { gh.push(command); return { status: 0, stdout: 'https://github.com/smor/a/pull/77\n', stderr: '' }; }
-      return zsh(dir, command);
+      if (command.startsWith('git push') && o.push) return o.push(dir, command, so);
+      return zsh(dir, command, so);
     };
     const writes: string[] = [];
     const host = { labels: () => [...labels], read: () => ({ candidates: [], running: [] }), addLabel: (_r: string, n: number, l: string) => writes.push(`+${l} #${n}`), removeLabel: (_r: string, n: number, l: string) => writes.push(`-${l} #${n}`), comment: (_r: string, n: number, b: string) => writes.push(`comment #${n}: ${b.split('\n')[0]}`) };
     o.before?.(r.root);
     const run = () => drive(c, { dir: r.root, wb }, { host, agent, shell, owner: 'smor' });
     const result = await run();
-    return { r, origin, result, calls, gh, writes, run, wb, labels, line: () => loadLine(loadConfig(r.root)) };
+    return { r, origin, result, calls, gh, writes, run, wb, labels, limits, line: () => loadLine(loadConfig(r.root)) };
   }
 
   it('build, a green check, a blocking review, a fix, a pass: the tested commit pushed and a PR Fixes #5, never a landing', async () => {
@@ -222,6 +225,37 @@ describe('wb dispatch: driving a taken job to its PR', () => {
     assert.deepEqual([j.stage, j.question], ['parked', "PR https://github.com/smor/a/pull/77 waits for the owner's merge"]);
     assert.equal(spawnSync('git', ['--git-dir', w.origin, 'log', '--format=%s', '-1', 'main'], { encoding: 'utf8' }).stdout.trim(), 'base');
     assert.deepEqual(w.writes, ['comment #5: `wb dispatch` a ouvert https://github.com/smor/a/pull/77 (job `issue-5`, construit et relu par des agents). À toi de la relire et de la fusionner.', '-go #5', '-taken:local #5']);
+  });
+
+  it('the push gets the check\'s limit, not the shell\'s 2 minutes: its pre-push hook may run the gate again (nurbs-ts#556)', async () => {
+    const w = await world();
+    assert.equal(w.result.state, 'pr');
+    assert.equal(w.limits['git push'], PUSH_MS);
+    assert.ok(PUSH_MS >= CHECK_MS);
+  });
+
+  it('a push killed at its limit: the failure says it was stopped while running, with its last lines, and the journal keeps 200', async () => {
+    const out = Array.from({ length: 300 }, (_, i) => `  ✔ test ${i + 1}`).join('\n');
+    const w = await world({ push: () => ({ status: null, stdout: '', stderr: out, timedOut: true }) });
+    assert.equal(w.result.state, 'failed');
+    const error = (w.result as { error: string }).error;
+    assert.match(error, /^pushing issue\/5-add-the-b-page: stopped after 60 min, its time limit, while it was still running; its last lines: ✔ test 296 \| ✔ test 297 \| ✔ test 298 \| ✔ test 299 \| ✔ test 300$/);
+    assert.match(w.writes[0]!, /^comment #5: Échec de `wb dispatch` : pushing issue\/5-add-the-b-page: stopped after 60 min/);
+    const journal = readFileSync(join(w.r.root, '.cache/workbench/jobs/issue-5/dispatch.log'), 'utf8');
+    assert.match(journal, /push output, last 200 lines:\n  ✔ test 101\n/);
+    assert.doesNotMatch(journal, /✔ test 100\n/);
+    assert.equal(w.line().jobs[0]!.stage, 'parked');
+  });
+
+  it('failure(): a timeout against an exit status, the last lines of stderr else stdout', () => {
+    assert.equal(failure({ status: 1, stdout: 'a\nb', stderr: '' }, { lines: 1 }), 'exit 1; its last lines: b');
+    assert.equal(failure({ status: 1, stdout: 'x', stderr: 'e1\n\ne2\n' }), 'exit 1; its last lines: e1 | e2');
+    assert.equal(failure({ status: null, stdout: '', stderr: '', timedOut: true }), 'stopped after 2 min, its time limit, while it was still running');
+  });
+
+  it('zsh() says when it killed a command at its limit', () => {
+    const d = tmp('wb-sh-');
+    assert.deepEqual([zsh(d, 'sleep 5', { timeoutMs: 300 }).timedOut, zsh(d, 'exit 3').timedOut, zsh(d, 'exit 3').status], [true, undefined, 3]);
   });
 
   it('never green after 3 rounds: one comment, needs-author, the lock removed, the job parked', async () => {

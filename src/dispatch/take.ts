@@ -18,12 +18,27 @@ import * as L from '../line.ts';
 import { ref, type Candidate } from './queue.ts';
 
 /** runs a command line in a directory, in a login shell (each repo's own pnpm/node setup) */
-export type Shell = (dir: string, command: string, o?: { timeoutMs?: number }) => { status: number | null; stdout: string; stderr: string };
+export type ShellResult = { status: number | null; stdout: string; stderr: string; timedOut?: boolean };
+export type Shell = (dir: string, command: string, o?: { timeoutMs?: number }) => ShellResult;
+/** a command's default time limit: enough for git and gh, not for a command that runs a gate (give those their own) */
+export const SHELL_MS = 120_000;
 export const zsh: Shell = (dir, command, o = {}) => {
   // a login shell, for the PATH the owner's tools are on; /bin/sh where there is no zsh (a Linux box, CI)
-  const r = spawnSync(existsSync('/bin/zsh') ? '/bin/zsh' : '/bin/sh', ['-lc', command], { cwd: dir, encoding: 'utf8', timeout: o.timeoutMs ?? 120_000, maxBuffer: 64 << 20 });
-  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+  const timeout = o.timeoutMs ?? SHELL_MS;
+  const r = spawnSync(existsSync('/bin/zsh') ? '/bin/zsh' : '/bin/sh', ['-lc', command], { cwd: dir, encoding: 'utf8', timeout, maxBuffer: 64 << 20 });
+  const timedOut = (r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT';
+  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', ...(timedOut ? { timedOut } : {}) };
 };
+
+/**
+ * Why a command failed, in one line for a comment: killed at its time limit (still running, not failing), or its exit
+ * status; then its last `lines` lines (stderr, else stdout), so a gate's failure shows more than its last test.
+ */
+export function failure(r: ShellResult, o: { limitMs?: number; lines?: number } = {}): string {
+  const out = (r.stderr.trim() ? r.stderr : r.stdout).trim().split('\n').filter((x) => x.trim()).slice(-(o.lines ?? 5)).map((x) => x.trim());
+  const why = r.timedOut ? `stopped after ${Math.round((o.limitMs ?? SHELL_MS) / 60_000)} min, its time limit, while it was still running` : `exit ${r.status ?? 'by a signal'}`;
+  return `${why}${out.length ? `; its last lines: ${out.join(' | ').slice(-1500)}` : ''}`;
+}
 
 /** a word for a POSIX shell: single-quoted */
 export const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;

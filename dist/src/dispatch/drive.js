@@ -35,11 +35,17 @@ import { fill } from "../git.js";
 import { lanePath } from "../lanes.js";
 import * as L from "../line.js";
 import { ref } from "./queue.js";
-import { jobKey, kindOf, sq, zsh } from "./take.js";
+import { failure, jobKey, kindOf, sq, zsh } from "./take.js";
 export const MAX_ROUNDS = 3;
 export const AGENT_MS = 90 * 60_000;
 /** the repo's check, run by code after each builder round */
 export const CHECK_MS = 60 * 60_000;
+/**
+ * The push's limit. The repo's pre-push hook may run its gate again (507 and nurbs-ts do, when the rebased tree no longer
+ * matches `Tested-Tree`), so the push gets the check's limit, not the shell's 2 minutes (nurbs-ts#556, 2026-12-17:
+ * a gate:fast of about 5 minutes was killed halfway, and the job parked as if it had failed).
+ */
+export const PUSH_MS = CHECK_MS;
 export const claude = ({ dir, prompt, model, timeoutMs }) => {
     const r = spawnSync('claude', ['-p', prompt, '--model', model, '--permission-mode', 'auto', '--output-format', 'json'], { cwd: dir, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 << 20 });
     if (r.error)
@@ -306,16 +312,18 @@ async function steps(c, where, d, failed) {
                 continue;
             }
             const branch = prBranch(c);
-            const push = shell(dir, `git push origin ${sq(`HEAD:refs/heads/${branch}`)}`);
-            if (push.status !== 0)
-                return fail(`pushing ${branch}: ${(push.stderr || push.stdout).trim().split('\n').at(-1) || `exit ${push.status}`}`);
+            const push = shell(dir, `git push origin ${sq(`HEAD:refs/heads/${branch}`)}`, { timeoutMs: PUSH_MS });
+            if (push.status !== 0) {
+                note(`push output, last 200 lines:\n${`${push.stdout}\n${push.stderr}`.trim().split('\n').slice(-200).join('\n')}`);
+                return fail(`pushing ${branch}: ${failure(push, { limitMs: PUSH_MS })}`);
+            }
             const body = [`Fixes #${c.number}`, `## Changes\n${built.slice(0, 4000) || '(the builder said nothing)'}`,
                 `## Tests\n- ${green || 'the check'}, then \`wb commit\`'s own gates (the trailers).\n- ${L.commitBody(j).split('\n\n').slice(1).join(' ') || 'Reviewed by a fresh agent: pass.'}`,
                 `Opened by \`wb dispatch\` on ${where.dir} (job \`${key}\`, built and reviewed by headless Claude Code sessions; journal \`${logFile}\`). The owner merges.`].join('\n\n');
             const pr = shell(dir, `gh pr create --repo ${sq(c.repo)} --base ${sq(cfg.main)} --head ${sq(branch)} --title ${sq(c.title)} --body ${sq(body)} --assignee ${sq(d.owner)}`);
             const url = pr.stdout.trim().split('\n').find((x) => x.startsWith('https://'));
             if (pr.status !== 0 || !url)
-                return fail(`opening the PR: ${(pr.stderr || pr.stdout).trim().split('\n').at(-1) || `exit ${pr.status}`}`);
+                return fail(`opening the PR: ${failure(pr, { lines: 3 })}`);
             note(`PR ${url}`);
             // the Mac is free again, and `go` is spent: the issue is not taken twice; the PR waits for the owner
             for (const [what, w] of [['the comment', () => d.host.comment(c.repo, c.number, `\`wb dispatch\` a ouvert ${url} (job \`${key}\`, construit et relu par des agents). À toi de la relire et de la fusionner.`)], ['removing go', () => d.host.removeLabel(c.repo, c.number, 'go')], ['removing taken:local', () => d.host.removeLabel(c.repo, c.number, 'taken:local')]]) {
